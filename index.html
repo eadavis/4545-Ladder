@@ -21,6 +21,7 @@
   --immune-bg: #e0e9f9;
   --bye: #7a4f00;
   --bye-bg: #fbeecb;
+  --win-bg: #d5efd9; --loss-bg: #f8d8d4; --draw-bg: #f9eab8;
   --warn: #a63a2a;
   --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -29,14 +30,14 @@
   :root:not([data-theme="light"]) {
     --bg: #0f1612; --surface: #17211c; --surface2: #202d26; --ink: #e6eee9; --muted: #9aaba1;
     --line: #2c3a32; --accent: #5cbd98; --accent-ink: #0a1510; --reach: #1b2e26;
-    --immune: #8db4f0; --immune-bg: #1b2a45; --bye: #e8c262; --bye-bg: #38300f; --warn: #ee9181;
+    --immune: #8db4f0; --immune-bg: #1b2a45; --bye: #e8c262; --bye-bg: #38300f; --warn: #ee9181; --win-bg: #1d3b27; --loss-bg: #46211e; --draw-bg: #43391a;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0f1612; --surface: #17211c; --surface2: #202d26; --ink: #e6eee9; --muted: #9aaba1;
   --line: #2c3a32; --accent: #5cbd98; --accent-ink: #0a1510; --reach: #1b2e26;
-  --immune: #8db4f0; --immune-bg: #1b2a45; --bye: #e8c262; --bye-bg: #38300f; --warn: #ee9181;
+  --immune: #8db4f0; --immune-bg: #1b2a45; --bye: #e8c262; --bye-bg: #38300f; --warn: #ee9181; --win-bg: #1d3b27; --loss-bg: #46211e; --draw-bg: #43391a;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -142,6 +143,12 @@ details.statsdet > summary::after { content: "  \25BE"; }
 details.statsdet[open] > summary::after { content: "  \25B4"; }
 .pairlist li { padding: 8px 10px; border-radius: 4px; }
 .pairlist li:nth-child(odd) { background: var(--surface2); }
+.pairlist li.me-row { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.pairlist li.res-win { background: var(--win-bg); }
+.pairlist li.res-loss { background: var(--loss-bg); }
+.pairlist li.res-draw { background: var(--draw-bg); }
+.pairlist .meta.split { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pairlist .meta .rs { font-weight: 700; color: var(--ink); white-space: nowrap; }
 .thisround { margin: 0; font-size: 16px; }
 .gamerow { padding: 8px 0; border-top: 1px solid var(--line); }
 .gamerow:first-child { border-top: none; }
@@ -271,7 +278,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   var tab = "ladder";
   var openSections = new Set();
   var profileId = null, profileDraft = null, profileDocs = [];
-  var cutoffText = null, nextCutoff = "", cutoffTimer = null;
+  var contactText = null, finishText = null, cutoffText = null, nextCutoff = null, cutoffTimer = null;
   var inactivityDocs = [], actCache = null, cardDocs = [];
   var cardDraft = { playerId: "", type: "yellow", round: "", note: "" }, newPlayerName = "", removeId = "";
   var openRounds = new Set(), importProgress = "", manual = { round: "", text: "" }, manualOpen = false;
@@ -563,23 +570,31 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   /* Players can't change challenges after the cutoff. Moderators still can. */
   function chalLocked() { var c = cutoffMs(); return !!c && Date.now() >= c && !isAdmin; }
   function canChal() { return canWrite && !chalLocked(); }
-  function needChalOpen() { if (chalLocked()) throw new Error("Challenges closed at " + fmtUtc(cutoffMs()) + ". Ask a moderator to change them."); }
+  function needChalOpen() { if (chalLocked()) throw new Error("Challenges closed at " + fmtDeadline(cutoffMs()) + ". Ask a moderator to change them."); }
   function cutoffNotice() {
     var c = cutoffMs();
     if (!c) return null;
     var closed = Date.now() >= c;
     return h("p", { class: "small " + (closed ? "warn-text" : "muted"), text: closed
-      ? "Challenges closed at " + fmtUtc(c) + "." + (isAdmin ? " You can still change them as a moderator." : " Only moderators can change them now.")
-      : "Challenges close at " + fmtUtc(c) + "." });
+      ? "Challenges closed at " + fmtDeadline(c) + "." + (isAdmin ? " You can still change them as a moderator." : " Only moderators can change them now.")
+      : "Challenges close at " + fmtDeadline(c) + "." });
+  }
+  /* Default challenge cutoff: the next Friday at 20:00 UTC. */
+  function defaultCutoff() {
+    var n = new Date(), t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), 20);
+    t += ((5 - n.getUTCDay() + 7) % 7) * 864e5;
+    if (t <= Date.now()) t += 7 * 864e5;
+    return t;
   }
   function nextCutoffField() {
-    return h("label", { class: "field", for: "next-cutoff" }, "Challenge cutoff for round " + (round() + 1) + " (UTC, 24-hour, YYYY-MM-DD HH:MM, leave empty for none)",
-      h("input", { id: "next-cutoff", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; } }));
+    return h("label", { class: "field", for: "next-cutoff" }, "Challenge cutoff for round " + (round() + 1) + " (UTC, 24-hour, YYYY-MM-DD HH:MM, leave empty to use the default, the next Friday at 20:00 UTC)",
+      h("input", { id: "next-cutoff", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: nextCutoff == null ? inputUtc(defaultCutoff()) : nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; } }));
   }
   function saveCutoff() {
     act(async function () {
-      var t = parseUtc(cutoffText == null ? inputUtc(cutoffMs()) : cutoffText);
-      if (t !== null && isNaN(t)) throw new Error("Enter the cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, for example 2026-11-30 18:00.");
+      var t = parseUtc(cutoffText == null ? inputUtc(cutoffMs() || defaultCutoff()) : cutoffText);
+      if (t === null) t = defaultCutoff();
+      if (isNaN(t)) throw new Error("Enter the cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, for example 2026-11-30 18:00.");
       await db.doc("ladder/current").update({ cutoff: t });
       cutoffText = null;
     }, "Challenge cutoff saved.");
@@ -587,11 +602,35 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function cutoffEditor() {
     var cur = cutoffMs();
     return h("div", { style: "display:flex;flex-direction:column;gap:8px" },
-      h("p", { class: "small muted", text: cur ? "Challenge cutoff: " + fmtUtc(cur) + (Date.now() >= cur ? " (closed to players)." : ".") : "No challenge cutoff set. Players can change challenges any time." }),
+      h("p", { class: "small muted", text: (cur && Date.now() >= cur ? "Challenges Closed" : "Challenges Open") + ". Leave the cutoff field empty to use the default, 20:00 UTC on the next Friday (" + inputUtc(defaultCutoff()) + ")." }),
       h("div", { class: "row" },
-        h("label", { class: "field", for: "cutoff-in" }, "Change cutoff (UTC, 24-hour, YYYY-MM-DD HH:MM)",
-          h("input", { id: "cutoff-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: cutoffText == null ? inputUtc(cur) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; } })),
-        h("button", { class: "ghost", disabled: busy, onclick: saveCutoff }, "Save cutoff")));
+        h("label", { class: "field", for: "cutoff-in" }, "Challenge cutoff (UTC, 24-hour, YYYY-MM-DD HH:MM)",
+          h("input", { id: "cutoff-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: cutoffText == null ? inputUtc(cur || defaultCutoff()) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; } })),
+        h("button", { class: "ghost", disabled: busy, onclick: saveCutoff }, "Save")),
+      deadlineEditor());
+  }
+  function deadlineEditor() {
+    var dl = deadlines(), st = "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%";
+    return h("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:8px" },
+      h("p", { class: "small muted", text: "Scheduling deadlines shown on the Current Pairings tab. Leave a field empty to use the default (20:00 UTC on the Monday after the cutoff, and 10:00 UTC a week later)." }),
+      h("div", { class: "row" },
+        h("label", { class: "field", for: "contact-in" }, "Contact opponent by (UTC, 24-hour, YYYY-MM-DD HH:MM)",
+          h("input", { id: "contact-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.contact) : "YYYY-MM-DD HH:MM", value: contactText == null ? inputUtc(ladder && ladder.contactBy) : contactText, style: st, oninput: function (e) { contactText = e.target.value; } })),
+        h("button", { class: "ghost", disabled: busy, onclick: function () { saveDeadline("contactBy"); } }, "Save")),
+      h("div", { class: "row" },
+        h("label", { class: "field", for: "finish-in" }, "Games finished by (UTC, 24-hour, YYYY-MM-DD HH:MM)",
+          h("input", { id: "finish-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.finish) : "YYYY-MM-DD HH:MM", value: finishText == null ? inputUtc(ladder && ladder.finishBy) : finishText, style: st, oninput: function (e) { finishText = e.target.value; } })),
+        h("button", { class: "ghost", disabled: busy, onclick: function () { saveDeadline("finishBy"); } }, "Save")));
+  }
+  function saveDeadline(key) {
+    act(async function () {
+      var raw = key === "contactBy" ? contactText : finishText;
+      var t = parseUtc(raw == null ? inputUtc(ladder && ladder[key]) : raw);
+      if (t !== null && isNaN(t)) throw new Error("Enter the deadline as YYYY-MM-DD HH:MM in 24-hour UTC time, for example 2026-11-30 20:00, or leave it empty.");
+      var u = {}; u[key] = t;
+      await db.doc("ladder/current").update(u);
+      if (key === "contactBy") contactText = null; else finishText = null;
+    }, "Deadline saved.");
   }
   /* Games in the saved pairings that still need a result, or a game link where one is required. */
   function needsLink(res) { var k = resultKind(res); return !k.forfeit && (k.kind === "win" || k.kind === "loss" || k.kind === "draw"); }
@@ -783,7 +822,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       if (e && f && !isUrl(f) && !/[-–]/.test(e)) { result = e + "-" + f; link = isUrl(g) ? g : ""; }
       else link = isUrl(f) ? f : (isUrl(g) ? g : "");
       pairs.push({ a: slugName(b), b: slugName(w), aName: b, bName: w, aRank: ranks[slugName(b)] || null, bRank: ranks[slugName(w)] || null,
-        board: cellText(row[0]), result: result, link: link, kind: "imported" });
+        board: cellText(row[0]), result: canonResult(result) || result, link: link, kind: "imported" });
     }
     return pairs;
   }
@@ -849,7 +888,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       }
       var n = li + 1;
       if (!w || !bl) bad = "Line " + n + " needs a challenger and a challenged player.";
-      else if (!res || !canonResult(res)) bad = "Line " + n + " needs a result such as 1-0, 0.5-0.5, 0-1, 1-0X, 0X-1 or 0X-0X.";
+      else if (!res || !canonResult(res)) bad = "Line " + n + " needs a result such as 1-0, 0.5-0.5, 0-1, 1F-0F, 0F-1F or 0F-0F.";
       else if (!gameLink) bad = "Line " + n + " needs a game link starting with https://.";
       else pairs.push({ a: slugName(bl), b: slugName(w), aName: bl, bName: w, aRank: null, bRank: null,
         board: String(pairs.length + 1), result: canonResult(res), link: gameLink, kind: "imported" });
@@ -867,9 +906,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     ["1-0", "1-0  Challenger wins"],
     ["0.5-0.5", "0.5-0.5  Draw"],
     ["0-1", "0-1  Challenger loses"],
-    ["1-0X", "1-0X  Forfeit win"],
-    ["0X-1", "0X-1  Forfeit loss"],
-    ["0X-0X", "0X-0X  No fault, no change"]
+    ["1F-0F", "1F-0F  Forfeit win"],
+    ["0F-1F", "0F-1F  Forfeit loss"],
+    ["0F-0F", "0F-0F  No-fault forfeit"]
   ];
   function resultKind(r) {
     var s = String(r || "").toUpperCase().replace(/\s+/g, "").replace(/½/g, "0.5").replace(/1\/2/g, "0.5").replace(/[–—]/g, "-");
@@ -884,10 +923,10 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   function canonResult(r) {
     var k = resultKind(r);
-    if (k.kind === "win") return k.forfeit ? "1-0X" : "1-0";
-    if (k.kind === "loss") return k.forfeit ? "0X-1" : "0-1";
+    if (k.kind === "win") return k.forfeit ? "1F-0F" : "1-0";
+    if (k.kind === "loss") return k.forfeit ? "0F-1F" : "0-1";
     if (k.kind === "draw") return "0.5-0.5";
-    if (k.kind === "none") return "0X-0X";
+    if (k.kind === "none") return "0F-0F";
     return "";
   }
   /* A win puts the challenger just above the opponent, a draw just below. A loss or no-fault result changes nothing. */
@@ -921,15 +960,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       await db.doc("pairings/round-" + round()).update({ nextLadder: ladderAfter(sv).map(function (p) { return p.id; }), appliedAt: Date.now() });
     }, "Results applied. The new ladder is ready.");
   }
-  function exportNewLadder(sv) {
-    if (!downloads) return;
-    function q(x) { x = String(x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; }
-    var lines = ["Rank,Name,Previous rank"];
-    appliedLadder(sv).forEach(function (p, i) { lines.push([i + 1, q(p.name), indexOf(p.id) + 1].join(",")); });
-    downloads.save({ filename: "new-ladder-round-" + round() + ".csv", data: lines.join("\n") })
-      .then(function () { toast("New ladder exported."); })
-      .catch(function (e) { if (!e || e.code !== "declined") toast("The file could not be saved here.", true); });
-  }
   function roundPairingsBlock() {
     var saved = pairingsDocs.find(function (x) { return x.round === round(); });
     if (!saved) return h("p", { class: "small muted", text: "No pairings are saved for this round yet. Use Run Pairings, then save a set." });
@@ -940,6 +970,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       pairs.length ? h("p", { class: "small muted", text: "White is the challenger. Enter the game link first, then the result. Results of 1-0, 0-1 and 0.5-0.5 need a link." }) : null];
     if (saved.byes && saved.byes.length) kids.push(h("p", { class: "small muted", text: "On a bye: " + saved.byes.map(nameOfId).join(", ") + "." }));
     if (pairs.length) {
+      var rp = repairSection(saved); if (rp) kids.push(rp);
       kids.push(h("div", { class: "row" }, h("button", { disabled: busy, onclick: applyResults }, saved.nextLadder ? "Apply results again" : "Apply results")));
       if (saved.nextLadder) {
         var nl = appliedLadder(saved), moved = [];
@@ -951,7 +982,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
           return h("li", {}, h("div", { class: "vs" }, h("span", { class: "num", text: "#" + (i + 1) + "  " }), h("b", { text: p.name })),
             h("span", { class: "meta num", text: diff > 0 ? "up " + diff : diff < 0 ? "down " + (-diff) : "no change" }));
         })));
-        if (downloads) kids.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: function () { exportNewLadder(saved); } }, "Export new ladder")));
       } else kids.push(h("p", { class: "small muted", text: "Apply results once every game has a result (and a link where needed) to build the new ladder." }));
     }
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" }, kids);
@@ -964,6 +994,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       if (!pairs[i]) throw new Error("That game is no longer in the pairings.");
       if (needsLink(value) && !/^https:\/\//i.test(pairs[i].link || "")) throw new Error("Add the game link first. Results of 1-0, 0-1 and 0.5-0.5 need one.");
       pairs[i].result = value;
+      if (!resultKind(value).forfeit) { pairs[i].eligA = false; pairs[i].eligB = false; }
       await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
     }, value ? "Result saved." : "Result cleared.");
   }
@@ -978,15 +1009,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       pairs[i].link = url;
       await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
     }, url ? "Game link saved." : "Game link removed.");
-  }
-  function exportPairings(shown) {
-    if (!downloads || !shown) return;
-    function q(s) { s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
-    var lines = ["Pairing,White (challenger),Rank,Black (challenged),Rank,Result,Game URL"];
-    shown.pairs.forEach(function (p, i) { lines.push([i + 1, q(p.bName), p.bRank, q(p.aName), p.aRank, q(p.result || ""), q(p.link || "")].join(",")); });
-    downloads.save({ filename: "pairings-round-" + round() + ".csv", data: lines.join("\n") })
-      .then(function () { toast("Pairings exported."); })
-      .catch(function (e) { if (!e || e.code !== "declined") toast("The file could not be saved here.", true); });
   }
   function valuesFrom(res) {
     var p = res && res.payload;
@@ -1036,15 +1058,16 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       var bad = roundProblems(saved);
       if (bad.length) throw new Error("Can't start the next round. " + bad.slice(0, 4).join("; ") + ".");
       if (saved && (saved.pairs || []).length && !saved.nextLadder) throw new Error("Apply results first, so the new ladder is ready.");
-      var nc = parseUtc(nextCutoff);
-      if (nc !== null && isNaN(nc)) throw new Error("Enter the challenge cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, or leave it empty.");
+      var nc = parseUtc(nextCutoff == null ? inputUtc(defaultCutoff()) : nextCutoff);
+      if (nc === null) nc = defaultCutoff();
+      if (isNaN(nc)) throw new Error("Enter the challenge cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, or leave it empty to use the default.");
       var curCh = currentChallengers(d);
       var res = applyInactivity(saved ? (saved.nextLadder ? appliedLadder(saved) : ladderAfter(saved)) : players().map(function (q) { return Object.assign({}, q); }), curCh);
       var chIds = Array.from(curCh);
       if (saved) await db.doc("pairings/round-" + r).update({ challengers: chIds });
       else await db.doc("pairings/round-" + r).set({ round: r, challengers: chIds, pairs: [], start: currentStart(), savedAt: Date.now() });
-      await db.doc("ladder/current").update({ round: r + 1, players: res.players, roundStartedAt: Date.now(), cutoff: nc });
-      nextCutoff = ""; cutoffText = null;
+      await db.doc("ladder/current").update({ round: r + 1, players: res.players, roundStartedAt: Date.now(), cutoff: nc, contactBy: null, finishBy: null });
+      nextCutoff = null; cutoffText = null; contactText = null; finishText = null;
       for (var k = 0; k < res.events.length; k++) {
         var ev = res.events[k];
         await db.doc("inactivity/r" + r + "-" + ev.playerId).set(Object.assign({ at: Date.now() }, ev));
@@ -1074,18 +1097,168 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       pendingImport = null; pasteText = "";
     }, "Ladder loaded: " + imp.players.length + " players.");
   }
-  function exportCsv() {
-    if (!downloads) return;
-    var d = derive();
-    function q(s) { s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
-    var lines = ["Rank,Name,Immune,Byes used"];
-    players().forEach(function (p, i) {
-      lines.push([i + 1, q(p.name), isImmune(p, d) ? "yes" : "no", d.byeCount.get(p.id) || 0].join(","));
+  /* ---------- Data export (workbook backup) ---------- */
+  function isoAt(v) { return typeof v === "number" && v > 1e11 ? new Date(v).toISOString().slice(0, 16).replace("T", " ") + " UTC" : v; }
+  function docRows(docs, first, skip) {
+    var cols = (first || []).slice();
+    (docs || []).forEach(function (d) { Object.keys(d).forEach(function (k) { if (cols.indexOf(k) < 0 && (skip || []).indexOf(k) < 0) cols.push(k); }); });
+    var rows = [cols];
+    (docs || []).forEach(function (d) {
+      rows.push(cols.map(function (k) {
+        var v = d[k];
+        if (v == null) return "";
+        if (typeof v === "object") return JSON.stringify(v);
+        return /(^at$|At$)/.test(k) ? isoAt(v) : v;
+      }));
     });
-    var stamp = new Date().toISOString().slice(0, 10);
-    downloads.save({ filename: "chess-ladder-" + stamp + ".csv", data: lines.join("\n") })
-      .then(function () { toast("Ladder exported."); })
+    return rows;
+  }
+  function gameRows(docs) {
+    var rows = [["Round", "Pairing", "White", "Black", "White rank", "Black rank", "Result", "Game link", "Kind"]];
+    docs.slice().sort(function (a, b) { return (a.round || 0) - (b.round || 0); }).forEach(function (doc) {
+      (doc.pairs || []).forEach(function (g, i) {
+        rows.push([doc.round, g.board || i + 1, g.bName, g.aName, g.bRank || "", g.aRank || "", g.result ? (canonResult(g.result) || g.result) : "", g.link || "", g.kind || ""]);
+      });
+    });
+    return rows;
+  }
+  function byeRows(onlyRound) {
+    var rows = [["Round", "Player", "Requested at"]];
+    moves.filter(function (m) { return m.type === "bye" && (onlyRound == null || m.round === onlyRound); })
+      .sort(function (a, b) { return (a.round || 0) - (b.round || 0) || (a.at || 0) - (b.at || 0); })
+      .forEach(function (m) { rows.push([m.round, profileName(m.playerId) || m.playerId, isoAt(m.at) || ""]); });
+    return rows;
+  }
+  function ladderRows() {
+    var d = derive(), rows = [["Rank", "Name", "Immune", "Bye"]];
+    players().forEach(function (p, i) { rows.push([i + 1, p.name, isImmune(p, d) ? "yes" : "no", d.byeNow.has(p.id) ? "yes" : "no"]); });
+    return rows;
+  }
+  function challengeRows() {
+    var cols = ["round", "challengerName", "challengerRank", "targetName", "targetRank", "at", "resolvedAt"];
+    var rows = docRows(challenges.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); }), cols, ["id", "challengerId", "targetId", "status"]);
+    var names = { round: "Round", challengerName: "Challenger", challengerRank: "Challenger rank", targetName: "Challenged", targetRank: "Challenged rank", at: "Sent at", resolvedAt: "Resolved at" };
+    rows[0] = rows[0].map(function (c) { return names[c] || c; });
+    return rows;
+  }
+  function roundStartRows() {
+    var rows = [["Round", "Rank at start of round", "Name"]];
+    pairingsDocs.slice().sort(function (a, b) { return (a.round || 0) - (b.round || 0); }).forEach(function (doc) {
+      Object.keys(doc.start || {}).map(function (id) { return [id, Number(doc.start[id]) || 0]; }).sort(function (x, y) { return x[1] - y[1]; })
+        .forEach(function (e) { rows.push([doc.round, e[1], profileName(e[0]) || e[0]]); });
+    });
+    return rows;
+  }
+  function profileRows() {
+    var byId = {}; profileDocs.forEach(function (d) { byId[d.id] = d; });
+    var list = allProfiles().slice();
+    profileDocs.forEach(function (d) { if (!list.some(function (o) { return o.id === d.id; })) list.push({ id: d.id, name: d.id }); });
+    var docs = list.map(function (o) {
+      var d = Object.assign({}, byId[o.id] || {}); delete d.id;
+      return Object.assign({ name: o.name, status: indexOf(o.id) >= 0 ? "On ladder" : "Withdrawn" }, d);
+    });
+    var rows = docRows(docs, ["name", "status"], []);
+    rows[0] = rows[0].map(function (c) { return c === "name" ? "Name" : c === "status" ? "Status" : c; });
+    return rows;
+  }
+  function allSheets() {
+    var sheets = [
+      ["Ladder", ladderRows()], ["Games", gameRows(pairingsDocs)], ["Ranks At Round Start", roundStartRows()],
+      ["Challenges", challengeRows()], ["Byes", byeRows(null)],
+      ["Inactivity", docRows(inactivityDocs, ["round", "playerName", "at"], ["id"])],
+      ["Cards", docRows(cardDocs, ["name", "type", "round", "note", "at"], ["id", "playerId"])],
+      ["Profiles", profileRows()]
+    ];
+    return sheets;
+  }
+  function currentSheets() {
+    var R = round(), doc = pairingsDocs.find(function (x) { return x.round === R; });
+    return [["Ladder", ladderRows()], ["Games", gameRows(doc ? [doc] : [])], ["Challenges", challengeRows()], ["Byes", byeRows(R)]];
+  }
+  function saveWorkbook(sheets, name) {
+    if (!downloads) return;
+    if (typeof XLSX === "undefined") { toast("The spreadsheet library didn't load, so the workbook can't be built here.", true); return; }
+    var wb = XLSX.utils.book_new();
+    sheets.forEach(function (sh) { XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sh[1]), sh[0]); });
+    var buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    downloads.save({ filename: name + ".xlsx", data: buf })
+      .then(function () { toast("Export saved."); })
       .catch(function (e) { if (!e || e.code !== "declined") toast("The file could not be saved here.", true); });
+  }
+  function exportStamp() { return new Date().toISOString().slice(0, 10); }
+  function exportAll() { saveWorkbook(allSheets(), "4545-ladder-all-data-" + exportStamp()); }
+  function exportCurrent() { saveWorkbook(currentSheets(), "4545-ladder-round-" + round() + "-" + exportStamp()); }
+  function exportJson() {
+    if (!downloads) return;
+    var strip = function (a) { return a.map(function (x) { return Object.assign({}, x); }); };
+    var data = { app: "4545-ladder-backup", version: 1, exportedAt: new Date().toISOString(), round: round(), ladder: ladder, pairings: strip(pairingsDocs), challenges: strip(challenges), moves: strip(moves), inactivity: strip(inactivityDocs), cards: strip(cardDocs), profiles: strip(profileDocs) };
+    downloads.save({ filename: "4545-ladder-backup-" + exportStamp() + ".json", data: JSON.stringify(data, null, 2) })
+      .then(function () { toast("Backup saved."); })
+      .catch(function (e) { if (!e || e.code !== "declined") toast("The file could not be saved here.", true); });
+  }
+  var restorePlan = null, restoreMsg = "";
+  var RESTORE_COLS = [["pairings", "pairings"], ["challenges", "challenges"], ["moves", "moves"], ["inactivity", "inactivity"], ["cards", "cards"], ["profiles", "profiles"]];
+  function chooseBackup(file) {
+    restorePlan = null; restoreMsg = "";
+    if (!file) { render(); return; }
+    var rd = new FileReader();
+    rd.onload = function () {
+      try {
+        var b = JSON.parse(String(rd.result));
+        if (!b || typeof b !== "object" || !b.ladder || typeof b.ladder !== "object" || !Array.isArray(b.pairings)) throw new Error("bad");
+        RESTORE_COLS.forEach(function (c) { if (b[c[0]] != null && !Array.isArray(b[c[0]])) throw new Error("bad"); });
+        restorePlan = b;
+      } catch (e) { restoreMsg = "That file isn't a ladder backup. Choose a file made with Full Backup (JSON)."; }
+      render();
+    };
+    rd.onerror = function () { restoreMsg = "The file couldn't be read."; render(); };
+    rd.readAsText(file);
+  }
+  function restoreSummary(b) {
+    var n = function (k) { return (b[k] || []).length; };
+    return "Backup from " + (b.exportedAt ? isoAt(Date.parse(b.exportedAt)) : "an unknown time") + ": round " + (b.ladder.round || "?") + ", " + (b.ladder.players || []).length + " players, " + n("pairings") + " saved rounds, " + n("challenges") + " challenges, " + n("moves") + " byes and revocations, " + n("cards") + " cards, " + n("profiles") + " profiles.";
+  }
+  function runRestore() {
+    var b = restorePlan; if (!b) return;
+    act(async function () {
+      var strip = function (d) { var o = Object.assign({}, d); delete o.id; return o; };
+      await db.doc("ladder/current").set(b.ladder);
+      var cur = { pairings: pairingsDocs, challenges: challenges, moves: moves, inactivity: inactivityDocs, cards: cardDocs, profiles: profileDocs };
+      for (var i = 0; i < RESTORE_COLS.length; i++) {
+        var col = RESTORE_COLS[i][0], rows = b[col] || [], keep = {};
+        for (var j = 0; j < rows.length; j++) {
+          if (!rows[j].id) { await db.collection(col).add(strip(rows[j])); continue; }
+          keep[rows[j].id] = 1;
+          await db.doc(col + "/" + rows[j].id).set(strip(rows[j]));
+        }
+        var old = cur[col] || [];
+        for (var k = 0; k < old.length; k++) if (!keep[old[k].id]) await db.doc(col + "/" + old[k].id).delete();
+      }
+      restorePlan = null; restoreMsg = "";
+    }, "Backup restored.");
+  }
+  function restoreBlock() {
+    return h("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:8px" },
+      h("h3", { text: "Restore From Backup" }),
+      h("p", { class: "small muted", text: "Choose a file made with Full Backup (JSON). Restoring replaces everything on this site with the contents of the backup." }),
+      h("input", { type: "file", accept: ".json,application/json", disabled: busy, onchange: function (e) { chooseBackup(e.target.files && e.target.files[0]); e.target.value = ""; } }),
+      restoreMsg ? h("p", { class: "small warn-text", text: restoreMsg }) : null,
+      restorePlan ? h("div", { class: "confirm-note" },
+        h("span", { text: restoreSummary(restorePlan) + " Restore it? This replaces all current ladder data, rounds, challenges, byes, cards and profiles, and can't be undone. Back up the current data first if you might want it." }),
+        h("div", { class: "row" },
+          h("button", { class: "danger", disabled: busy, onclick: runRestore }, "Restore"),
+          h("button", { class: "ghost", disabled: busy, onclick: function () { restorePlan = null; render(); } }, "Cancel"))) : null);
+  }
+  function exportBlock() {
+    return h("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:8px" },
+      downloads ? h("h3", { text: "Export Data" }) : null,
+      downloads ? h("p", { class: "small muted", text: "Download a spreadsheet you can keep as a backup or open in Google Sheets. The full backup (JSON) keeps every field exactly as stored and is the file used to restore." }) : null,
+      downloads ? h("div", { class: "row" },
+        h("button", { class: "ghost", onclick: exportAll }, "Export All Data"),
+        h("button", { class: "ghost", onclick: exportCurrent }, "Export Current Round"),
+        h("button", { class: "ghost", onclick: exportJson }, "Full Backup (JSON)")) : null,
+      downloads ? h("p", { class: "small muted", text: "Current Round includes this round's ladder list, games, challenges and byes." }) : null,
+      restoreBlock());
   }
 
   /* ---------- spreadsheet parsing ---------- */
@@ -1448,7 +1621,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var removed = log.filter(function (e) { return e.type === "removed"; });
     var strikes = log.filter(function (e) { return e.type === "strike"; }).slice(0, 8);
     var kids = [
-      h("p", { class: "small muted", text: "A round counts as no activity for a player who neither issued a challenge nor played a game in that round (for past rounds, anyone who didn't play is taken to have not challenged). Three in a row marks them inactive. Each round after that is a strike and moves them down one spot. The third round after being marked removes them. A single bye is a grace period: it takes one round off the count, so three byes in a row count as two. Any activity clears it." }),
+      h("p", { class: "small muted", text: "These lists only count completed rounds. They do not include the current round, except under \"If you start the next round now\", which does. A round counts as no activity for a player who neither issued a challenge nor played a game in that round (for past rounds, anyone who didn't play is taken to have not challenged). Three in a row marks them inactive. Each round after that is a strike and moves them down one spot. The third round after being marked removes them. A single bye is a grace period: it takes one round off the count, so three byes in a row count as two. Any activity clears it." }),
       h("h3", { text: "Inactive now" }),
       now.length ? h("ul", { class: "feed" }, now.map(function (x) {
         return h("li", {}, h("div", { class: "vs" }, h("b", { text: x.p.name }), " (#" + x.rank + ")", h("div", { class: "meta", text: inactiveLabel(x.S) + ", " + x.S + " rounds without activity" })));
@@ -1852,7 +2025,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function gameList(games) {
     if (!games.length) return h("p", { class: "muted", text: "No games yet." });
     return h("ul", { class: "feed gamelist", style: "list-style:none;padding:0;margin:0" }, games.slice().sort(function (a, b) { return b.round - a.round; }).map(function (g) {
-      var label = g.res === "W" ? "Won" : g.res === "L" ? "Lost" : g.res === "D" ? "Draw" : g.res === "N" ? "No result" : "Result not entered";
+      var label = g.res === "W" ? "Won" : g.res === "L" ? "Lost" : g.res === "D" ? "Draw" : g.res === "N" ? "No-fault forfeit" : "Result not entered";
       if (g.forfeit && (g.res === "W" || g.res === "L")) label += " by forfeit";
       return h("li", { class: "gamerow" },
         h("div", { class: "vs" }, h("a", { class: "namelink meta num", href: "#round-" + g.round, title: "View round " + g.round, onclick: function (e) { e.preventDefault(); openRound(g.round); } }, "Round " + g.round), "  vs ", profLink(g.opp, g.oppName)),
@@ -2049,7 +2222,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var decided = info.ww + info.bw + info.dr, n = info.games.length;
     var R = info.R, cur = R === round();
     var res = [
-      rline("Results", plural(info.ww, "White win") + ", " + plural(info.bw, "Black win") + ", " + plural(info.dr, "draw") + (info.nr ? ", " + plural(info.nr, "game") + " with no result" : "") + (info.pend ? ", " + info.pend + " pending" : "")),
+      rline("Results", plural(info.ww, "White win") + ", " + plural(info.bw, "Black win") + ", " + plural(info.dr, "draw") + (info.nr ? ", " + plural(info.nr, "no-fault forfeit") : "") + (info.pend ? ", " + info.pend + " pending" : "")),
       rline("Forfeits", String(info.ff)),
       rline("Challenger (White) win rate", decided ? pct(info.ww, decided) : "n/a"),
       info.upsets.length ? (function () {
@@ -2097,10 +2270,10 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     return h("details", { class: "rounddet", id: "round-" + R, open: pastOpen.has(R), ontoggle: function (e) { if (e.target !== e.currentTarget) return; if (e.target.open) pastOpen.add(R); else pastOpen.delete(R); } },
       h("summary", { text: sum }),
       h("ul", { class: "feed pairlist", style: "padding:8px 0 0;list-style:none;margin:0" }, g.map(function (x) {
-        return h("li", {},
+        return h("li", { class: meId && (x.w === meId || x.b === meId) ? "me-row" : "" },
           h("div", { class: "vs" }, h("span", { class: "meta num", text: "Pairing " + x.n + "  " }),
             profLink(x.w, x.wName), x.wRank ? " (#" + x.wRank + ")" : "", " vs ", profLink(x.b, x.bName), x.bRank ? " (#" + x.bRank + ")" : ""),
-          h("div", { class: "meta" }, x.result ? "Result " + x.result : "No result entered",
+          h("div", { class: "meta" }, x.result ? "Result " + (canonResult(x.result) || x.result) : "No result entered",
             /^https:\/\//i.test(x.link || "") ? [" · ", h("a", { href: x.link, target: "_blank", rel: "noopener" }, "Game")] : null));
       })),
       h("details", { class: "rounddet statsdet", style: "margin-top:12px", open: pastStatsOpen.has(R), ontoggle: function (e) { if (e.target !== e.currentTarget) return; if (e.target.open) pastStatsOpen.add(R); else pastStatsOpen.delete(R); } },
@@ -2139,6 +2312,55 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     }));
   }
   function currentPairingsView(doc) {
+    return h("div", { style: "display:flex;flex-direction:column;gap:14px" }, currentLadderList(doc));
+  }
+  /* Default contact deadline: 20:00 UTC on the first Monday after challenges close. Default finish: 10:00 UTC a week later. Moderators can override both. */
+  function defaultDeadlines() {
+    var c = cutoffMs(); if (!c) return null;
+    var d = new Date(c), add = (8 - d.getUTCDay()) % 7 || 7;
+    var mon = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + add);
+    return { contact: mon + 20 * 36e5, finish: mon + 7 * 864e5 + 10 * 36e5 };
+  }
+  function deadlines() {
+    var df = defaultDeadlines();
+    var ct = ladder && ladder.contactBy || (df && df.contact) || null, fn = ladder && ladder.finishBy || (df && df.finish) || null;
+    return { contact: ct, finish: fn, df: df };
+  }
+  function fmtDeadline(ms) {
+    var iso = new Date(ms).toISOString();
+    return iso.slice(11, 16) + " UTC " + ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(ms).getUTCDay()] + " " + iso.slice(0, 10);
+  }
+  function schedulingWarning() {
+    var dl = deadlines(); if (!dl.contact && !dl.finish) return null;
+    return h("div", { class: "notice warn", style: "margin:0 0 12px;padding:10px 12px;border:1px solid var(--warn);border-radius:8px" },
+      dl.contact ? h("div", {}, h("strong", { text: "Contact your opponent by " + fmtDeadline(dl.contact) + "." })) : null,
+      dl.finish ? h("div", {}, h("strong", { text: "Games must be finished by " + fmtDeadline(dl.finish) + "." })) : null);
+  }
+  function currentLadderList(doc) {
+    var ps = players(), games = (doc && doc.pairs) || [];
+    return h("section", { class: "panel" },
+      h("h2", { text: "The Ladder" }),
+      schedulingWarning(),
+      h("ol", { class: "feed pairlist", style: "list-style:none;padding:0;margin:0" }, ps.map(function (q, i) {
+        var mine = games.filter(function (x) { return x.a === q.id || x.b === q.id; });
+        var g = mine.find(function (x) { return x.kind === "repair"; }) || mine[0];
+        var white = g && g.b === q.id, outcome = null, label = "";
+        if (g) {
+          var k = resultKind(g.result);
+          if (k.kind === "win") outcome = white ? "win" : "loss";
+          else if (k.kind === "loss") outcome = white ? "loss" : "win";
+          else if (k.kind === "draw" || k.kind === "none") outcome = "draw";
+          if (outcome) label = (outcome === "win" ? "Win" : outcome === "loss" ? "Loss" : "Draw") + (k.forfeit ? " (by forfeit)" : "");
+          if (k.kind === "none") label = "No-fault forfeit";
+        }
+        var onBye = ((doc && doc.byes) || []).indexOf(q.id) >= 0;
+        return h("li", { class: (outcome ? "res-" + outcome : "") + (meId && q.id === meId ? " me-row" : "") }, h("div", { class: "vs" }, h("span", { class: "meta num", text: "#" + (i + 1) + "  " }),
+          profLink(q.id, q.name + (typeof ratingTag === "function" ? ratingTag(q) : "")),
+          g ? h("div", { class: "meta split" }, h("span", {}, "Playing " + (white ? "White" : "Black") + " against ", profLink(white ? g.a : g.b, white ? g.aName : g.bName)), label ? h("span", { class: "rs", text: label }) : null)
+            : (onBye ? h("div", { class: "meta", text: "Taking a bye this round." }) : null)));
+      })));
+  }
+  function currentPairingsList(doc) {
     return h("section", { class: "panel" },
       h("h2", { text: "Current Pairings" }),
       h("p", { class: "small muted", text: "Round " + doc.round + ". The first player listed has White." }),
@@ -2168,9 +2390,23 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
             h("span", { class: "meta num", text: "Pairing " + (p.board || i + 1) + "  " }),
             h("b", { text: p.bName }), p.bRank ? " (#" + p.bRank + ")" : "", " vs ",
             h("b", { text: p.aName }), p.aRank ? " (#" + p.aRank + ")" : "",
-            h("div", { class: "meta" }, p.result ? "Result " + p.result : "No result entered",
+            h("div", { class: "meta" }, p.result ? "Result " + (canonResult(p.result) || p.result) : "No result entered",
               /^https:\/\//i.test(p.link || "") ? [" · ", h("a", { href: p.link, target: "_blank", rel: "noopener" }, "Game")] : null)));
       })));
+  }
+  /* Old results marked forfeits with X (1-0X) or one F (1-0F). They are converted to 1F-0F and 0F-1F. */
+  function oldForfeit(q) { var r = String(q.result || ""); return /[XF]/i.test(r) && canonResult(r) !== r; }
+  function xForfeitDocs() {
+    return pairingsDocs.filter(function (doc) { return (doc.pairs || []).some(oldForfeit); });
+  }
+  function convertForfeits() {
+    act(async function () {
+      var docs = xForfeitDocs();
+      for (var i = 0; i < docs.length; i++) {
+        var pairs = docs[i].pairs.map(function (q) { return oldForfeit(q) ? Object.assign({}, q, { result: canonResult(q.result) || q.result }) : q; });
+        await db.doc("pairings/round-" + docs[i].round).update({ pairs: pairs });
+      }
+    }, "Forfeit results now use the 1F-0F format.");
   }
   function pastRoundsSection() {
     var past = pairingsDocs.filter(function (x) { return x.round < round(); }).sort(function (a, b) { return b.round - a.round; });
@@ -2181,6 +2417,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         past.length ? h("button", { class: "ghost", onclick: function () { openRounds = new Set(past.map(function (x) { return x.round; })); render(); } }, "Show all") : null,
         past.length ? h("button", { class: "ghost", onclick: function () { openRounds = new Set(); render(); } }, "Hide all") : null),
       importProgress ? h("p", { class: "small muted", text: importProgress }) : null,
+      xForfeitDocs().length ? h("div", { class: "row" }, h("span", { class: "small" }, "Some saved forfeit results use the old notation (" + xForfeitDocs().length + (xForfeitDocs().length === 1 ? " round" : " rounds") + ")."), h("button", { disabled: busy, onclick: convertForfeits }, "Convert Forfeits to F Notation")) : null,
       past.length ? h("div", { style: "display:flex;flex-direction:column;gap:8px" }, past.map(roundDetails)) : h("p", { class: "muted", text: "No past rounds saved yet." }),
       h("details", { open: manualOpen, ontoggle: function (e) { manualOpen = e.target.open; } },
         h("summary", { text: "Enter a Past Round by Hand" }),
@@ -2195,7 +2432,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 
   function pairLi(p, i, editable, extra) {
     var meta = function () {
-      var t = p.kind === "manual" ? "Set by the moderator." : p.bName + " challenged " + p.aName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
+      var t = p.kind === "manual" || p.kind === "repair" ? "Set by the moderator." : p.bName + " challenged " + p.aName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
       if (editable && p.repeatRound) t += " Repeat of round " + p.repeatRound + ".";
       return t;
     };
@@ -2204,13 +2441,83 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("div", { class: "vs" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }), h("b", { text: p.bName }), " (#" + p.bRank + ") vs ", h("b", { text: p.aName }), " (#" + p.aRank + ")",
         hl ? [" ", chip("Repeat of round " + p.repeatRound, "bye")] : null,
         p.kind === "manual" ? [" ", chip("Manual", "")] : null,
+        p.kind === "repair" ? [" ", chip("Re-pairing", "")] : null,
         h("div", { class: "meta", text: meta() })),
       editable ? h("select", { class: "prefsel", id: "res-" + i, "aria-label": "Result for pairing " + (i + 1), disabled: busy,
         onchange: function (e) { setResult(i, e.target.value); } },
         RESULT_OPTIONS.map(function (o) { return h("option", { value: o[0], selected: o[0] === canonResult(p.result) }, o[1]); })) : null,
       editable ? h("input", { type: "url", class: "urlin", id: "url-" + i, placeholder: "Game URL, e.g. https://lichess.org/...", value: p.link || "", "aria-label": "Game URL for pairing " + (i + 1), disabled: busy,
         onchange: function (e) { setGameUrl(i, e.target.value.trim()); } }) : null,
+      editable && resultKind(p.result).forfeit ? h("div", { class: "eligrow", style: "display:flex;flex-direction:column;gap:4px;margin-top:6px" },
+        h("div", { class: "meta", text: "Make either player eligible for a new pairing?" }),
+        [["a", p.aName, p.eligA], ["b", p.bName, p.eligB]].map(function (x) {
+          return h("label", { style: "display:flex;gap:8px;align-items:center;font-size:.95em" },
+            h("input", { type: "checkbox", checked: !!x[2], disabled: busy, onchange: function (e) { setEligible(i, x[0], e.target.checked); } }),
+            "Make " + x[1] + " eligible for a new pairing");
+        })) : null,
       extra || null);
+  }
+  function setEligible(i, side, on) {
+    var saved = pairingsDocs.find(function (x) { return x.round === round(); });
+    if (!saved) return;
+    act(async function () {
+      var pairs = (saved.pairs || []).map(function (p) { return Object.assign({}, p); });
+      if (!pairs[i]) throw new Error("That game is no longer in the pairings.");
+      pairs[i][side === "a" ? "eligA" : "eligB"] = !!on;
+      await db.doc("pairings/round-" + round()).update({ pairs: pairs });
+    }, on ? "Marked eligible for a new pairing." : "No longer marked eligible.");
+  }
+  /* Players eligible for a re-pairing: those the moderator made eligible after a forfeit, plus anyone on the ladder who has no game
+     (and isn't on a bye). Players already given a re-pairing are left out. */
+  function eligiblePlayers(saved) {
+    var pairs = (saved && saved.pairs) || [], used = {}, out = [], seen = {}, inGame = {}, d = derive();
+    pairs.forEach(function (p) { inGame[p.a] = 1; inGame[p.b] = 1; });
+    pairs.forEach(function (p) { if (p.kind === "repair") { used[p.a] = 1; used[p.b] = 1; } });
+    var byes = (saved && saved.byes) || [];
+    players().forEach(function (q) {
+      if (!inGame[q.id] && byes.indexOf(q.id) < 0 && !used[q.id] && !seen[q.id]) { seen[q.id] = 1; out.push({ id: q.id, name: q.name, immune: isImmune(q, d), unpaired: true }); }
+    });
+    pairs.forEach(function (p) {
+      if (!resultKind(p.result).forfeit) return;
+      [["a", p.eligA], ["b", p.eligB]].forEach(function (x) {
+        var id = p[x[0]];
+        if (x[1] && !used[id] && !seen[id]) { seen[id] = 1; out.push({ id: id, name: x[0] === "a" ? p.aName : p.bName, immune: isImmune(players()[indexOf(id)] || {}, d) }); }
+      });
+    });
+    return out;
+  }
+  var repairPick = { x: "", y: "" }, repairOpen = false;
+  function addRepairing(saved) {
+    var x = repairPick.x, y = repairPick.y;
+    act(async function () {
+      var el = eligiblePlayers(saved);
+      var has = function (id) { return el.some(function (e) { return e.id === id; }); };
+      if (!x || !y || x === y) throw new Error("Choose two different players.");
+      if (!has(x) || !has(y)) throw new Error("Both players must be eligible for a new pairing.");
+      var ix = indexOf(x), iy = indexOf(y);
+      var hi = ix <= iy ? x : y, lo = ix <= iy ? y : x;
+      var pairs = (saved.pairs || []).map(function (p) { return Object.assign({}, p); });
+      pairs.push({ a: hi, b: lo, aName: nameOfId(hi), bName: nameOfId(lo), aRank: indexOf(hi) + 1, bRank: indexOf(lo) + 1, result: "", link: "", kind: "repair" });
+      await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
+      repairPick = { x: "", y: "" };
+    }, "New pairing added.");
+  }
+  function repairSection(saved) {
+    var el = eligiblePlayers(saved);
+    if (!el.length) return null;
+    var sel = function (key, label) {
+      return h("label", { class: "field" }, label,
+        h("select", { class: "prefsel", disabled: busy, onchange: function (e) { repairPick[key] = e.target.value; } },
+          h("option", { value: "" }, "Choose a player"),
+          el.map(function (e) { return h("option", { value: e.id, selected: repairPick[key] === e.id }, e.name + " (#" + (indexOf(e.id) + 1) + ")" + (e.immune ? " (immune)" : "")); })));
+    };
+    return h("details", { class: "rounddet", open: repairOpen, ontoggle: function (e) { if (e.target === e.currentTarget) repairOpen = e.target.open; } },
+      h("summary", { text: "Manual Re-pairing" }),
+      h("div", { style: "display:flex;flex-direction:column;gap:8px;padding-top:8px" },
+      h("p", { class: "small muted", text: "Eligible for a new pairing: " + el.map(function (e) { return e.name + (e.immune ? " (immune)" : "") + (e.unpaired ? " (no game)" : ""); }).join(", ") + ". The lower ranked player is the challenger and plays White. The new game is added at the bottom of the list." }),
+      el.length > 1 ? h("div", { class: "row" }, sel("x", "First player"), sel("y", "Second player"),
+        h("button", { class: "ghost", disabled: busy, onclick: function () { addRepairing(saved); } }, "Add New Pairing"))
+        : h("p", { class: "small muted", text: "Another eligible player is needed to make a pairing." })));
   }
   /* Players a challenger asked for who can be offered in a manual pairing. Players already in a pairing are included. */
   function candidatesFor(cid, dNow, byes, banned, exclude) {
@@ -2383,7 +2690,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       }, true));
       else btns.push(h("button", { class: "ghost", disabled: busy, onclick: function () { ask("clearpair"); } }, "Clear pairings"));
     }
-    if (saved && saved.pairs && saved.pairs.length && downloads) btns.push(h("button", { class: "ghost", onclick: function () { exportPairings(saved); } }, "Export CSV"));
     kids.push(h("div", { class: "row" }, btns));
     kids.push(manualSection(d));
 
@@ -2448,27 +2754,15 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       importError ? h("p", { class: "warn-text small", text: importError }) : null,
       rowsInfo));
 
+    put("export", exportBlock());
+
     if (ladder) {
       var sd = settingsDraft || { maxJump: maxJump() };
-      var reqs = moves.filter(function (m) { return m.type === "bye" && m.round === round(); }).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
-      var nameOf = function (id) { var p = players()[indexOf(id)]; return p ? p.name : "Unknown player"; };
-      put("byes", h("div", { style: "display:flex;flex-direction:column;gap:10px" },
-        reqs.length
-          ? h("ul", { class: "feed" }, reqs.map(function (m) {
-              var total = d.byeCount.get(m.playerId) || 0;
-              var when = new Date(m.at || Date.now()).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-              return h("li", {}, h("div", { class: "vs" }, h("b", { text: nameOf(m.playerId) }), h("div", { class: "meta", text: total + (total === 1 ? " bye" : " byes") + " requested in all rounds" })), h("span", { class: "meta", text: when }));
-            }))
-          : h("p", { class: "muted", text: "Nobody has requested a bye this round." })));
       put("addplayer", addPlayerSection());
       put("inactive", inactiveSection(d));
       put("pairings", pairingsSection(d));
       put("cards", cardsSection());
       put("past", pastRoundsSection());
-      put("rules", h("div", { style: "display:flex;flex-direction:column;gap:10px" },
-        h("div", { class: "row" },
-          h("label", { class: "field", for: "set-jump" }, "Spots a player may challenge up", h("input", { id: "set-jump", type: "number", min: "1", value: sd.maxJump, oninput: function (e) { settingsDraft = { maxJump: e.target.value }; } }))),
-        h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: saveSettings }, "Save"))));
 
       put("round", h("div", { style: "display:flex;flex-direction:column;gap:10px" },
         confirmKey === "round"
@@ -2487,12 +2781,17 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
           : h("div", { class: "row" },
               h("button", { class: "ghost", disabled: busy, onclick: tryStartRound }, "Start next round"),
               h("button", { class: "ghost", disabled: busy || !challenges.length, onclick: function () { ask("clearall"); } }, "Clear all challenges"),
-              downloads ? h("button", { class: "ghost", onclick: exportCsv }, "Export ladder as CSV") : null),
+              h("div", { style: "display:flex;flex-direction:column;gap:4px;width:100%" },
+                h("label", { for: "set-jump", style: "font-weight:600", text: "Edit Challenge Reach (spots a player may challenge up)" }),
+                h("div", { class: "small muted", text: "Currently at " + (players().length ? Math.min(100, Math.round(maxJump() / players().length * 100)) : 0) + "% of the " + players().length + " players on the ladder." }),
+                h("div", { style: "display:flex;gap:8px;align-items:center" },
+                  h("input", { id: "set-jump", type: "number", min: "1", value: sd.maxJump, style: "width:6em;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px", oninput: function (e) { settingsDraft = { maxJump: e.target.value }; } }),
+                  h("button", { class: "ghost", disabled: busy, onclick: saveSettings }, "Save")))),
         cutoffEditor(),
         roundPairingsBlock()));
     }
-    [["round", "Round " + round()], ["addplayer", "Add/Remove a Player"], ["byes", "Bye Requests"], ["inactive", "Inactive Players"], ["pairings", "Run Pairings"], ["cards", "Yellow and Red Cards"],
-     ["past", "Past Rounds"], ["sheet", "Google Sheet"], ["rules", "Challenge Settings"], ["moderators", "Moderators"]].forEach(function (x) {
+    [["round", "Round " + round()], ["addplayer", "Add/Remove a Player"], ["inactive", "Inactive Players"], ["pairings", "Run Pairings"], ["cards", "Yellow and Red Cards"],
+     ["past", "Past Rounds"], ["sheet", "Google Sheet"], ["export", "Export/Restore"], ["moderators", "Moderators"]].forEach(function (x) {
       if (secs[x[0]]) parts.push(osec(x[0], x[1], secs[x[0]]));
     });
     return h("section", { class: "panel", "aria-label": "Moderator Tools" }, parts);
