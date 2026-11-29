@@ -103,6 +103,7 @@ button[disabled] { opacity: 0.45; cursor: not-allowed; }
 .chip.immune { background: var(--immune-bg); color: var(--immune); }
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
 .tabs button { background: transparent; color: var(--muted); border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 12px; margin-bottom: -1px; }
+.tabs button.tab-hidden { font-style: italic; opacity: .55; }
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .stat-head, .stat-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 64px); gap: 4px; align-items: center; text-align: center; }
 .stat-head > span:not(:first-child), .stat-row > .num { text-align: center; justify-self: center; min-width: 2.4em; }
@@ -275,7 +276,8 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   var db = null, auth = null, downloads = null, mcp = null, me = null;
   var admins = [], isOwner = false, adminUnsub = null, adminDraft = "", sheetDraft = null;
   var ladder = null, challenges = [], moves = [], pairingsDocs = [], attempts = [], attemptSeq = 0, manualPick = {};
-  var tab = "ladder";
+  var autoTabNow = false;
+  var tab = null; /* null: open on whichever of Current Pairings or Issue Challenges players currently see */
   var openSections = new Set();
   var profileId = null, profileDraft = null, profileDocs = [];
   var contactText = null, finishText = null, cutoffText = null, nextCutoff = null, cutoffTimer = null;
@@ -1036,7 +1038,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         source: "sheet",
         lastSync: Date.now()
       });
-      toast("Synced " + parsed.players.length + " players from the sheet.");
+      toast("Imported " + parsed.players.length + " players from the sheet.");
     });
   }
   function toggleImmunity(p) {
@@ -1149,6 +1151,16 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     });
     return rows;
   }
+  /* Every player with a profile page: on the ladder, withdrawn, or only seen in past games, with any saved profile fields. */
+  function allProfileRecords() {
+    var byId = {}; profileDocs.forEach(function (d) { byId[d.id] = d; });
+    var list = allProfiles().slice();
+    profileDocs.forEach(function (d) { if (!list.some(function (o) { return o.id === d.id; })) list.push({ id: d.id, name: d.id }); });
+    return list.map(function (o) {
+      var d = Object.assign({}, byId[o.id] || {}); delete d.id;
+      return { id: o.id, name: o.name, onLadder: indexOf(o.id) >= 0, rank: indexOf(o.id) >= 0 ? indexOf(o.id) + 1 : null, profile: d };
+    });
+  }
   function profileRows() {
     var byId = {}; profileDocs.forEach(function (d) { byId[d.id] = d; });
     var list = allProfiles().slice();
@@ -1191,7 +1203,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function exportJson() {
     if (!downloads) return;
     var strip = function (a) { return a.map(function (x) { return Object.assign({}, x); }); };
-    var data = { app: "4545-ladder-backup", version: 1, exportedAt: new Date().toISOString(), round: round(), ladder: ladder, pairings: strip(pairingsDocs), challenges: strip(challenges), moves: strip(moves), inactivity: strip(inactivityDocs), cards: strip(cardDocs), profiles: strip(profileDocs) };
+    var data = { app: "4545-ladder-backup", version: 1, exportedAt: new Date().toISOString(), round: round(), ladder: ladder, pairings: strip(pairingsDocs), challenges: strip(challenges), moves: strip(moves), inactivity: strip(inactivityDocs), cards: strip(cardDocs), profiles: strip(profileDocs), players: allProfileRecords() };
     downloads.save({ filename: "4545-ladder-backup-" + exportStamp() + ".json", data: JSON.stringify(data, null, 2) })
       .then(function () { toast("Backup saved."); })
       .catch(function (e) { if (!e || e.code !== "declined") toast("The file could not be saved here.", true); });
@@ -1405,6 +1417,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         h("h1", { text: "4545 Ladder" }),
         ladder ? h("span", { class: "round-pill num", text: "Round " + round() }) : null,
         h("div", { class: "hdr-tools" }, viewToggle(), themeToggle())),
+      h("p", { class: "small" }, "This is a side-league for the Lichess4545 community. Find more information at ", h("a", { href: "https://www.lichess4545.com", target: "_blank", rel: "noopener" }, "https://www.lichess4545.com"), "."),
       h("p", { class: "small" }, "Ladder rules can be found ", h("a", { href: "https://docs.google.com/document/d/1991lFK5vCeomHYMPDub8e4a73sJQw5sCp8BLpcbJnxU/edit?usp=sharing", target: "_blank", rel: "noopener" }, "here"), "."),
       null);
   }
@@ -1434,6 +1447,27 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     if (!canWrite) kids.push(h("p", { class: "small warn-text", text: "Connecting. If this doesn't clear, check your connection." }));
     return h("section", { class: "panel whobar", "aria-label": "Who you are" }, kids);
   }
+  /* Warning for the selected or logged-in player when they are inactive: strikes so far and when removal would come. */
+  function inactiveWarning(d) {
+    var mi = indexOf(meId); if (mi < 0) return null;
+    var me = players()[mi], S = standingStreak(me.id), R = round();
+    if (S < 3) return null;
+    var challenged = currentChallengers(d).has(me.id), lines = [];
+    var strikes = Math.min(2, S - 3);
+    if (challenged) {
+      lines.push(h("p", { style: "margin:0;font-weight:600", text: "You are inactive (" + S + " rounds in a row without a challenge or a game), but you have a challenge this round, so you won't get another strike or be removed." }));
+    } else {
+      lines.push(h("p", { style: "margin:0;font-weight:600", text: "You are inactive: " + S + " rounds in a row without a challenge or a game. Make a challenge this round to avoid losing ranking." }));
+    }
+    for (var k = 1; k <= strikes; k++) lines.push(h("p", { style: "margin:0", text: "Strike " + k + " of 2: you moved down one spot." }));
+    if (!challenged) {
+      var removeRound = R + 5 - S;
+      if (S < 5) lines.push(h("p", { style: "margin:0", text: "If you don't make a challenge this round, you'll get strike " + (S - 2) + " (down one spot) when round " + R + " ends." }));
+      lines.push(h("p", { style: "margin:0;font-weight:600", text: removeRound <= R ? "If you don't make a challenge this round, you'll be removed from the ladder when round " + R + " ends." : "If you stay inactive, you'll be removed from the ladder when round " + removeRound + " ends." }));
+    }
+    return h("section", { class: "panel", style: "border:1px solid var(--warn);display:flex;flex-direction:column;gap:6px", "aria-label": "Inactivity warning" }, lines);
+  }
+
   function mePanel(d) {
     var ps = players();
     var mi = indexOf(meId), me = mi >= 0 ? ps[mi] : null;
@@ -1538,7 +1572,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     });
     return h("section", { "aria-label": "Ladder" },
       h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:10px" },
-        h("p", { class: "rules", text: "Challenge anyone up to " + maxJump() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so a player can still revoke it first. Request a bye if you need to sit out a round." }),
+        h("p", { class: "rules", text: "Challenge anyone up to " + maxJump() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to revoke their immunity). Request a bye if you need to sit out a round." }),
         h("h2", {}, "The Ladder", h("span", { class: "muted small num", text: ps.length + " players" })),
         cutoffNotice(),
         me ? h("p", { class: "small muted", text: "Shaded rows are players you can challenge. Rank your choices: 1st choice is who you most want to play. Pairing tries your 1st choice first, then works down." }) : null,
@@ -1645,7 +1679,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       })) : h("p", { class: "muted", text: "No one has been removed." }),
       strikes.length ? h("details", {}, h("summary", { text: "Recent Strikes" }),
         h("ul", { class: "rules-list" }, strikes.map(function (e) { return h("li", { text: e.name + ": strike " + e.strike + " after round " + e.round }); }))) : null,
-      ladder && ladder.source === "sheet" ? h("p", { class: "small muted", text: "Strikes and removals change the ladder on this page. Update your sheet to match, or the next sync brings removed players back." }) : null
     ];
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" }, kids);
   }
@@ -1721,7 +1754,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   function statsView() {
     var rows = podiumStats();
-    if (!rows.length) return h("section", { class: "panel empty" }, h("h2", { text: "Stats" }), h("p", { class: "muted", text: "No rounds have been loaded yet. Stats appear once past rounds are read from the sheet." }));
+    if (!rows.length) return h("section", { class: "panel empty" }, h("h2", { text: "Stats" }), h("p", { class: "muted", text: "No rounds have been loaded yet. Stats appear once past rounds are imported or recorded." }));
     var max = [0, 0, 0, 0];
     rows.forEach(function (e) { [e.c[0], e.c[1], e.c[2], e.total].forEach(function (v, i) { if (v > max[i]) max[i] = v; }); });
     var cell = function (v, i) { return h("span", { class: "num" + (v > 0 && v === max[i] ? " top" : ""), text: String(v) }); };
@@ -1778,11 +1811,15 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
           h("button", { class: "link", disabled: busy, onclick: function () { act(function () { return db.doc("cards/" + k.id).delete(); }, "Card removed."); } }, "Remove"));
       })) : h("p", { class: "muted", text: "No cards recorded." }));
   }
+  function redCardsFor(id) { return cardDocs.filter(function (k) { return k.playerId === id && k.type === "red"; }); }
   function addPlayer() {
     var nm = String(newPlayerName || "").trim();
+    var id = nm ? slugName(nm) : "";
+    /* A player with a red card is only added after the moderator confirms; adding them removes the red card. */
+    if (nm && indexOf(id) < 0 && redCardsFor(id).length && confirmKey !== "addred") { ask("addred"); return; }
+    var reds = id ? redCardsFor(id) : [];
     act(async function () {
       if (!nm) throw new Error("Enter the player's name.");
-      var id = slugName(nm);
       if (indexOf(id) >= 0) throw new Error(nm + " is already on the ladder.");
       var ok;
       try { ok = await verifyLichess([nm]); } catch (e) { throw new Error(/Couldn't reach/.test(e.message) ? "Couldn't reach Lichess to check that username, so " + nm + " wasn't added. Try again in a minute." : nm + " isn't a valid Lichess account, so it wasn't added."); }
@@ -1790,8 +1827,25 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       id = slugName(official);
       if (indexOf(id) >= 0) throw new Error(official + " is already on the ladder.");
       await db.doc("ladder/current").update({ players: players().concat([{ id: id, name: official, immune: false }]) });
-      newPlayerName = "";
-    }, "Added to the bottom of the ladder.");
+      var rc = redCardsFor(id);
+      for (var i = 0; i < rc.length; i++) await db.doc("cards/" + rc[i].id).delete();
+      newPlayerName = ""; confirmKey = null;
+    }, "Added to the bottom of the ladder." + (reds.length ? " Their red card was removed." : ""));
+  }
+  /* Highlighted warning at the top of Moderator Tools for yellow cards that fall off this round (or already have). */
+  function cardExpiryWarning() {
+    var cur = round();
+    var due = cardDocs.filter(function (k) { return k.type !== "red" && cur >= (k.round || 0) + YELLOW_ROUNDS + 1; })
+      .sort(function (a, b) { return (a.round || 0) - (b.round || 0); });
+    if (!due.length) return null;
+    return h("div", { role: "alert", style: "background:var(--bye-bg);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px" },
+      h("b", { text: due.length === 1 ? "A yellow card expires this round" : due.length + " yellow cards expire this round" }),
+      due.map(function (k) {
+        var off = (k.round || 0) + YELLOW_ROUNDS + 1;
+        return h("div", { class: "row", style: "align-items:center;gap:8px" },
+          h("span", { text: k.name + ": earned in round " + k.round + (off === cur ? ", falls off in round " + off + "." : ", fell off in round " + off + " and is still on record.") }),
+          h("button", { class: "link", disabled: busy, onclick: function () { act(function () { return db.doc("cards/" + k.id).delete(); }, "Card removed."); } }, "Remove"));
+      }));
   }
   function removePlayer() {
     var pl = players()[indexOf(removeId)];
@@ -1806,12 +1860,13 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function addPlayerSection() {
     var rp = players()[indexOf(removeId)];
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
-      h("p", { class: "small muted", text: "New players go to the bottom of the ladder and, as new players, can challenge anyone above them." + (ladder && ladder.source === "sheet" ? " Add them to your sheet too, or the next sync removes them." : "") }),
+      h("p", { class: "small muted", text: "New players go to the bottom of the ladder and, as new players, can challenge anyone above them." }),
+      confirmKey === "addred" ? confirmBox("Warning: " + String(newPlayerName || "").trim() + " has a red card (" + redCardsFor(slugName(String(newPlayerName || "").trim())).map(function (k) { return "earned in round " + k.round + (k.note ? ", " + k.note : ""); }).join("; ") + "). Do you still want to add them to the ladder? Adding them removes the red card.", "Add and remove red card", addPlayer, true) :
       h("div", { class: "row" },
         h("label", { class: "field", for: "new-player" }, "Lichess username", h("input", { id: "new-player", type: "text", value: newPlayerName, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { newPlayerName = e.target.value; } })),
         h("button", { disabled: busy, onclick: addPlayer }, "Add to ladder")),
       h("h3", { text: "Remove a player" }),
-      h("p", { class: "small muted", text: "Everyone below moves up one spot. Any open challenges involving them are cleared. Their yellow and red cards stay on record." + (ladder && ladder.source === "sheet" ? " Remove them from your sheet too, or the next sync brings them back." : "") }),
+      h("p", { class: "small muted", text: "Everyone below moves up one spot. Any open challenges involving them are cleared. Their yellow and red cards stay on record." }),
       confirmKey === "removeplayer" && rp
         ? confirmBox("Remove " + rp.name + " (#" + (indexOf(rp.id) + 1) + ") from the ladder?", "Remove", removePlayer, true)
         : h("div", { class: "row" },
@@ -1976,16 +2031,17 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var ticks = []; if (lo === 1) ticks.push(1); for (var tk = Math.max(5, Math.ceil(lo / 5) * 5); tk <= hi; tk += 5) ticks.push(tk);
     ticks.forEach(function (k) { svg.appendChild(mkn("line", { x1: L, x2: W - R, y1: Y(k), y2: Y(k), class: "grid" })); svg.appendChild(mkn("text", { x: L - 8, y: Y(k) + 4, "text-anchor": "end", class: "axis" }, "#" + k)); });
     var step = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
-    points.forEach(function (q) { if ((q.round - x0) % step === 0 || q.round === x1) svg.appendChild(mkn("text", { x: X(q.round), y: H - 10, "text-anchor": "middle", class: "axis" }, String(q.round))); });
+    points.forEach(function (q) { if ((q.round - x0) % step === 0 || (q.round === x1 && (x1 - x0) % step >= step / 2)) svg.appendChild(mkn("text", { x: X(q.round), y: H - 10, "text-anchor": "middle", class: "axis" }, String(q.round))); });
     svg.appendChild(mkn("text", { x: W - R, y: H - 8, "text-anchor": "end", class: "axis", opacity: "0" }, ""));
     svg.appendChild(mkn("polyline", { points: points.map(function (q) { return X(q.round) + "," + Y(q.rank); }).join(" "), class: "line" }));
+    var gap = x1 === x0 ? 40 : (W - L - R) / (x1 - x0), ms = Math.min(1.1, Math.max(0.4, (gap - 3) / 24));
     points.forEach(function (q) {
       var c = mkn("circle", { cx: X(q.round), cy: Y(q.rank), r: q.rank === rlo ? 5 : 3, class: q.rank === rlo ? "best" : "dot" });
       c.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank));
       svg.appendChild(c);
       if (q.rank <= 3 && q.round >= 2) {
         var kind = q.rank === 1 ? "crown" : "cup", fill = q.rank === 1 ? "#e0a800" : q.rank === 2 ? "#b4bcc6" : "#b87333";
-        var g = mkn("g", { transform: "translate(" + (X(q.round) - 18) + "," + (Y(q.rank) - 50) + ") scale(1.5)", class: "medal", "aria-hidden": "true" });
+        var g = mkn("g", { transform: "translate(" + (X(q.round) - 12 * ms) + "," + (Y(q.rank) - 8 - 24 * ms) + ") scale(" + ms + ")", class: "medal", "aria-hidden": "true" });
         var paths = kind === "crown" ? ["M2 19h20l1.5-11-5.5 4.5L12 4 6.5 12.5.5 8z"] : ["M7 3h10v6a5 5 0 0 1-10 0z", "M7 5H3v2a4 4 0 0 0 4 4M17 5h4v2a4 4 0 0 1-4 4", "M10.5 14h3v4H17v2.5H7V18h3.5z"];
         paths.forEach(function (d, k) { g.appendChild(mkn("path", { d: d, fill: (kind === "cup" && k === 1) ? "none" : fill, stroke: kind === "cup" && k === 1 ? fill : "#5c4a1c", "stroke-width": kind === "cup" && k === 1 ? 2 : 1, "stroke-linejoin": "round" })); });
         g.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank + (q.rank === 1 ? " (gold crown)" : q.rank === 2 ? " (silver cup)" : " (bronze cup)")));
@@ -2070,7 +2126,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var kids = [
       h("section", { class: "panel" },
         h("h2", {}, h("span", {}, p.name + (onLadder && typeof ratingTag === "function" ? ratingTag(p) : ""), h("span", { class: "muted", style: "font-weight:400", text: " - " }), h("a", { class: "small", style: "font-weight:400", href: "https://lichess.org/@/" + encodeURIComponent(p.name), target: "_blank", rel: "noopener" }, "View on Lichess")), onLadder ? h("span", { class: "muted small num", text: "#" + (i + 1) + " on the ladder" }) : null),
-        onLadder ? thisRound(id) : h("p", { class: "withdrawn" }, h("b", { text: "Withdrawn. " }), "This player is no longer on the ladder."),
+        onLadder ? null : h("p", { class: "withdrawn" }, h("b", { text: "Withdrawn. " }), "This player is no longer on the ladder."),
         h("div", { class: "tiles" },
           tile("On the ladder since", joined || (first ? "Round " + first : "Unknown"), joined ? (first ? "First seen in round " + first : null) : (first ? "Start date not set" : null)),
           tile("Rounds played", String(dec.length), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null) || (games.length - dec.length ? (games.length - dec.length) + " without a result" : null))),
@@ -2294,7 +2350,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     maxBy("Most Black (challenged) wins", function (i) { return i.bw; }, null, ["win"]);
     maxBy("Most draws", function (i) { return i.dr; }, null, ["draw"]);
     maxBy("Most jumps", function (i) { return i.upsets.length; }, null, ["jump"]);
-    maxBy("Most forfeits", function (i) { return i.ff; }, null, ["forfeit"]);
     maxBy("Most players issuing challenges", function (i) { return i.challengers ? i.challengers.length : null; }, native, ["player"]);
     var detail = function (label, fn) {
       var best = 0, ents = [];
@@ -2302,7 +2357,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       rows.push({ label: label, ents: ents, best: best });
     };
     detail("Biggest Jump", function (i) { return i.upsets.map(function (u) { return { v: u.gap, t: u.winner + " (#" + u.wr + ") beat " + u.loser + " (#" + u.lr + "), " + plural(u.gap, "rank") }; }); });
-    detail("Biggest single-round climb", function (i) { return i.climbs.filter(function (c) { return c.delta > 0; }).map(function (c) { return { v: c.delta, t: (profileName(c.id) || c.id) + ", up " + plural(c.delta, "rank") + " (#" + c.from + " to #" + c.to + ")" }; }); });
     return h("div", { class: "rstats" }, rows.map(function (r) {
       if (r.ents) return rline(r.label, r.ents.length ? r.ents.map(function (e) { return h("div", {}, roundLink(e.R), ": " + e.t); }) : "None yet.");
       if (r.none && r.native && !native.length) return rline(r.label, null);
@@ -2312,7 +2366,10 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     }));
   }
   function currentPairingsView(doc) {
-    return h("div", { style: "display:flex;flex-direction:column;gap:14px" }, currentLadderList(doc));
+    var yl = youLine(doc), sw = schedulingWarning();
+    return h("div", { style: "display:flex;flex-direction:column;gap:14px" },
+      yl || sw ? h("section", { class: "panel", "aria-label": "Your game and deadlines" }, yl, sw) : null,
+      currentLadderList(doc));
   }
   /* Default contact deadline: 20:00 UTC on the first Monday after challenges close. Default finish: 10:00 UTC a week later. Moderators can override both. */
   function defaultDeadlines() {
@@ -2336,11 +2393,23 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       dl.contact ? h("div", {}, h("strong", { text: "Contact your opponent by " + fmtDeadline(dl.contact) + "." })) : null,
       dl.finish ? h("div", {}, h("strong", { text: "Games must be finished by " + fmtDeadline(dl.finish) + "." })) : null);
   }
+  /* "You are playing COLOR against PLAYER." for the selected or logged-in player. */
+  function youLine(doc) {
+    if (!meId || indexOf(meId) < 0) return null;
+    var mine = ((doc && doc.pairs) || []).filter(function (x) { return x.a === meId || x.b === meId; });
+    var g = mine.find(function (x) { return x.kind === "repair"; }) || mine[0];
+    var st = "margin:0 0 12px;font-weight:600";
+    if (g) {
+      var white = g.b === meId;
+      return h("p", { style: st }, "You are playing " + (white ? "White" : "Black") + " against ", profLink(white ? g.a : g.b, white ? g.aName : g.bName), ".");
+    }
+    if (((doc && doc.byes) || []).indexOf(meId) >= 0) return h("p", { style: st, text: "You are taking a bye this round." });
+    return null;
+  }
   function currentLadderList(doc) {
     var ps = players(), games = (doc && doc.pairs) || [];
     return h("section", { class: "panel" },
       h("h2", { text: "The Ladder" }),
-      schedulingWarning(),
       h("ol", { class: "feed pairlist", style: "list-style:none;padding:0;margin:0" }, ps.map(function (q, i) {
         var mine = games.filter(function (x) { return x.a === q.id || x.b === q.id; });
         var g = mine.find(function (x) { return x.kind === "repair"; }) || mine[0];
@@ -2411,9 +2480,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function pastRoundsSection() {
     var past = pairingsDocs.filter(function (x) { return x.round < round(); }).sort(function (a, b) { return b.round - a.round; });
     var kids = [
-      h("p", { class: "small muted", text: "Read from the Round tabs of the sheet, or entered by hand. The last three rounds are used to avoid repeat pairings. Reading from the sheet also sets the current round to the first one without pairings." }),
+      h("p", { class: "small muted", text: "Past rounds can be imported from the sheet as a starting point, or entered by hand. The last three rounds are used to avoid repeat pairings. Importing also sets the current round to the first one without pairings." }),
       h("div", { class: "row" },
-        h("button", { disabled: busy || !mcp, onclick: importRounds }, past.length ? "Read past rounds again" : "Read past rounds from the sheet"),
+        h("button", { disabled: busy || !mcp, onclick: importRounds }, past.length ? "Import past rounds again" : "Import past rounds from the sheet"),
         past.length ? h("button", { class: "ghost", onclick: function () { openRounds = new Set(past.map(function (x) { return x.round; })); render(); } }, "Show all") : null,
         past.length ? h("button", { class: "ghost", onclick: function () { openRounds = new Set(); render(); } }, "Hide all") : null),
       importProgress ? h("p", { class: "small muted", text: importProgress }) : null,
@@ -2711,6 +2780,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var parts = [h("h2", { text: "Moderator Tools" })];
     var secs = {};
     function put(k, el) { secs[k] = (secs[k] || []).concat([el]); }
+    var cew = cardExpiryWarning(); if (cew) parts.push(cew);
     parts.push(h("p", { class: "small muted", text: "Only moderators see this section." }));
 
     var rowsInfo = pendingImport
@@ -2735,11 +2805,11 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("label", { class: "field", for: "sheet-url" }, "Sheet link", h("input", { id: "sheet-url", type: "url", style: "width:100%", value: sd0.url, placeholder: "https://docs.google.com/spreadsheets/d/...", oninput: function (e) { sheetDraft = Object.assign({}, sd0, { url: e.target.value.trim() }); sd0 = sheetDraft; } })),
       h("label", { class: "field", for: "sheet-tab" }, "Ladder tab name", h("input", { id: "sheet-tab", type: "text", style: "width:100%", value: sd0.tab, oninput: function (e) { sheetDraft = Object.assign({}, sd0, { tab: e.target.value }); sd0 = sheetDraft; } })),
       h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: saveSheetSettings }, "Save sheet")),
-      h("p", { class: "small muted", text: SHEET.id ? "Using " + SHEET.label + ". " + (synced ? "Last synced " + synced + "." : "Not synced yet.") : "No sheet chosen yet." }),
+      h("p", { class: "small muted", text: SHEET.id ? "Using " + SHEET.label + ". " + (synced ? "Last imported " + synced + "." : "Not imported yet.") : "No sheet chosen yet." }),
       confirmKey === "sync"
-        ? confirmBox("Pull the ladder from the sheet now? Ranks and immunity are replaced by what the sheet says.", "Sync now", syncSheet)
-        : h("div", { class: "row" }, h("button", { disabled: busy || !SHEET.id, onclick: function () { ask("sync"); } }, "Sync from Google Sheet")),
-      ladder && ladder.source === "sheet" ? h("p", { class: "small muted", text: "The sheet is the source of truth for ranks and immunity. Sync again after you update it." }) : null));
+        ? confirmBox("Import the ladder from the sheet now? Ranks and immunity are replaced by what the sheet says.", "Import now", syncSheet)
+        : h("div", { class: "row" }, h("button", { disabled: busy || !SHEET.id, onclick: function () { ask("sync"); } }, "Import from Google Sheet")),
+      null));
     put("moderators", moderatorsPanel());
 
     put("sheet", h("div", { style: "display:flex;flex-direction:column;gap:10px" },
@@ -2819,17 +2889,23 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         h("p", { class: "muted", text: slow ? "This is taking longer than usual. The ladder may be out of date until the connection recovers." : "One moment." })));
     } else if (!ladder) {
       kids.push(h("section", { class: "panel empty" }, h("h2", { text: "No ladder yet" }),
-        h("p", { class: "muted", text: isAdmin ? "Sync from your Google Sheet below to start the ladder." : "The moderator hasn't loaded the ladder yet. Check back soon." })));
+        h("p", { class: "muted", text: isAdmin ? "Import your starting ladder under Google Sheet below to begin." : "The moderator hasn't loaded the ladder yet. Check back soon." })));
     } else {
       {
       var viewingProfile = !!(profileId && profileName(profileId));
       var curSaved = pairingsDocs.find(function (x) { return x.round === round() && (x.pairs || []).length; });
+      /* Moderators see both tabs; the one players can't see right now is greyed out and italic. */
       var tabDefs = [curSaved ? ["pairings", "Current Pairings"] : ["ladder", "Issue Challenges"], ["me", "Player Profiles"], ["stats", "Podium Stats"], ["jump", "Biggest Jump"], ["rounds", "Past Rounds"]];
-      if (isAdmin) tabDefs.push(["org", "Moderator Tools"]);
-      if (!tabDefs.some(function (t) { return t[0] === tab; })) tab = tabDefs[0][0];
+      var playerTab = tabDefs[0][0];
+      if (isAdmin) {
+        tabDefs.splice(curSaved ? 1 : 0, 0, curSaved ? ["ladder", "Issue Challenges", true] : ["pairings", "Current Pairings", true]);
+        tabDefs.push(["org", "Moderator Tools"]);
+      }
+      var autoTab = tab == null; autoTabNow = autoTab;
+      if (autoTab || !tabDefs.some(function (t) { return t[0] === tab; })) tab = playerTab;
       kids.push(whoBar());
       kids.push(h("div", { class: "tabs", role: "tablist" }, tabDefs.map(function (t) {
-        return h("button", { role: "tab", "aria-selected": String(viewingProfile ? (t[0] === "me" && profileId === meId) : tab === t[0]), onclick: function () { if (profileId) { profileId = null; profileDraft = null; try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} } if (t[0] === "me" && indexOf(meId) >= 0) { tab = "ladder"; openProfile(meId); return; } tab = t[0]; render(); } }, t[1]);
+        return h("button", { role: "tab", class: t[2] ? "tab-hidden" : "", title: t[2] ? "Players can't see this tab right now." : null, "aria-selected": String(viewingProfile ? (t[0] === "me" && profileId === meId) : tab === t[0]), onclick: function () { if (profileId) { profileId = null; profileDraft = null; try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} } if (t[0] === "me" && indexOf(meId) >= 0) { tab = "ladder"; openProfile(meId); return; } tab = t[0]; render(); } }, t[1]);
       })));
       if (viewingProfile) kids.push(profileSearch(), profileView(d));
       else if (tab === "me") kids.push(profileSearch(), h("p", { class: "small muted", text: "Choose your name in Playing as to start on your own profile, or search for any player above." }));
@@ -2837,7 +2913,8 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       else if (tab === "ladder") {
         var mp = mePanel(d);
         if (mp) kids.push(mp);
-        else if (indexOf(meId) < 0) kids.push(h("p", { class: "small muted", text: "Log in with Lichess above the tabs to see who you can challenge." }));
+        var iw = inactiveWarning(d); if (iw) kids.push(iw);
+        if (!mp && indexOf(meId) < 0) kids.push(h("p", { class: "small muted", text: "Log in with Lichess above the tabs to see who you can challenge." }));
         kids.push(ladderList(d));
       }
       else if (tab === "stats") kids.push(statsView());
@@ -2848,6 +2925,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     }
     if (isAdmin && !dbMissing && !loadError && ready.ladder && !ladder) kids.push(organizer(d));
     appEl.replaceChildren.apply(appEl, kids);
+    if (autoTabNow) tab = null;
   }
 
   appEl.addEventListener("focusin", function (e) { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "checkbox") editing = true; });
