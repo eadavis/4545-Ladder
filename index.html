@@ -559,6 +559,13 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     }, k === 0 ? "Challenge removed." : "Saved as your " + ordinal(k) + " choice.");
   }
   /* ---------- challenge cutoff (UTC) ---------- */
+  /* Hover text with the time in the viewer's own time zone. */
+  function localTip(ms) {
+    if (!isFinite(ms) || ms == null) return null;
+    try { return "Your time: " + new Date(ms).toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }); } catch (e) { return null; }
+  }
+  function timeSpan(ms, text) { return h("span", { title: localTip(ms), style: "cursor:help;text-decoration:underline dotted;text-underline-offset:3px" }, text); }
+  function inputTip(v) { var t = parseUtc(v); return t && isFinite(t) ? localTip(t) : null; }
   function fmtUtc(ms) { return new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
   function inputUtc(ms) { return ms ? new Date(ms).toISOString().slice(0, 16).replace("T", " ") : ""; }
   function parseUtc(v) {
@@ -577,9 +584,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var c = cutoffMs();
     if (!c) return null;
     var closed = Date.now() >= c;
-    return h("p", { class: "small " + (closed ? "warn-text" : "muted"), text: closed
-      ? "Challenges closed at " + fmtDeadline(c) + "." + (isAdmin ? " You can still change them as a moderator." : " Only moderators can change them now.")
-      : "Challenges close at " + fmtDeadline(c) + "." });
+    return h("p", { class: "small " + (closed ? "warn-text" : "muted") }, closed
+      ? ["Challenges closed at ", timeSpan(c, fmtDeadline(c)), "." + (isAdmin ? " You can still change them as a moderator." : " Only moderators can change them now.")]
+      : ["Challenges close at ", timeSpan(c, fmtDeadline(c)), "."]);
   }
   /* Default challenge cutoff: the next Friday at 20:00 UTC. */
   function defaultCutoff() {
@@ -590,7 +597,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   function nextCutoffField() {
     return h("label", { class: "field", for: "next-cutoff" }, "Challenge cutoff for round " + (round() + 1) + " (UTC, 24-hour, YYYY-MM-DD HH:MM, leave empty to use the default, the next Friday at 20:00 UTC)",
-      h("input", { id: "next-cutoff", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: nextCutoff == null ? inputUtc(defaultCutoff()) : nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; } }));
+      h("input", { id: "next-cutoff", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: nextCutoff == null ? inputUtc(defaultCutoff()) : nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; e.target.title = inputTip(e.target.value) || ""; }, title: inputTip(nextCutoff == null ? inputUtc(defaultCutoff()) : nextCutoff) }));
   }
   function saveCutoff() {
     act(async function () {
@@ -607,7 +614,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("p", { class: "small muted", text: (cur && Date.now() >= cur ? "Challenges Closed" : "Challenges Open") + ". Leave the cutoff field empty to use the default, 20:00 UTC on the next Friday (" + inputUtc(defaultCutoff()) + ")." }),
       h("div", { class: "row" },
         h("label", { class: "field", for: "cutoff-in" }, "Challenge cutoff (UTC, 24-hour, YYYY-MM-DD HH:MM)",
-          h("input", { id: "cutoff-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: cutoffText == null ? inputUtc(cur || defaultCutoff()) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; } })),
+          h("input", { id: "cutoff-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: cutoffText == null ? inputUtc(cur || defaultCutoff()) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; e.target.title = inputTip(e.target.value) || ""; }, title: inputTip(cutoffText == null ? inputUtc(cur || defaultCutoff()) : cutoffText) })),
         h("button", { class: "ghost", disabled: busy, onclick: saveCutoff }, "Save")),
       deadlineEditor());
   }
@@ -617,11 +624,11 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("p", { class: "small muted", text: "Scheduling deadlines shown on the Current Pairings tab. Leave a field empty to use the default (20:00 UTC on the Monday after the cutoff, and 10:00 UTC a week later)." }),
       h("div", { class: "row" },
         h("label", { class: "field", for: "contact-in" }, "Contact opponent by (UTC, 24-hour, YYYY-MM-DD HH:MM)",
-          h("input", { id: "contact-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.contact) : "YYYY-MM-DD HH:MM", value: contactText == null ? inputUtc(ladder && ladder.contactBy) : contactText, style: st, oninput: function (e) { contactText = e.target.value; } })),
+          h("input", { id: "contact-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.contact) : "YYYY-MM-DD HH:MM", value: contactText == null ? inputUtc(ladder && ladder.contactBy) : contactText, style: st, oninput: function (e) { contactText = e.target.value; e.target.title = inputTip(e.target.value) || ""; }, title: inputTip((contactText == null ? inputUtc(ladder && ladder.contactBy) : contactText) || (dl.df ? inputUtc(dl.df.contact) : "")) })),
         h("button", { class: "ghost", disabled: busy, onclick: function () { saveDeadline("contactBy"); } }, "Save")),
       h("div", { class: "row" },
         h("label", { class: "field", for: "finish-in" }, "Games finished by (UTC, 24-hour, YYYY-MM-DD HH:MM)",
-          h("input", { id: "finish-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.finish) : "YYYY-MM-DD HH:MM", value: finishText == null ? inputUtc(ladder && ladder.finishBy) : finishText, style: st, oninput: function (e) { finishText = e.target.value; } })),
+          h("input", { id: "finish-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: dl.df ? inputUtc(dl.df.finish) : "YYYY-MM-DD HH:MM", value: finishText == null ? inputUtc(ladder && ladder.finishBy) : finishText, style: st, oninput: function (e) { finishText = e.target.value; e.target.title = inputTip(e.target.value) || ""; }, title: inputTip((finishText == null ? inputUtc(ladder && ladder.finishBy) : finishText) || (dl.df ? inputUtc(dl.df.finish) : "")) })),
         h("button", { class: "ghost", disabled: busy, onclick: function () { saveDeadline("finishBy"); } }, "Save")));
   }
   function saveDeadline(key) {
@@ -1513,7 +1520,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         h("button", { disabled: busy || !canChal(), onclick: restoreImmunity }, "Restore immunity")));
     }
 
-    if (chalLocked()) acts.push(h("p", { class: "small muted", text: "Challenges, bye requests and immunity changes closed at " + fmtUtc(cutoffMs()) + ". Ask a moderator if something needs to change." }));
+    if (chalLocked()) acts.push(h("p", { class: "small muted" }, "Challenges, bye requests and immunity changes closed at ", timeSpan(cutoffMs(), fmtDeadline(cutoffMs())), ". Ask a moderator if something needs to change."));
     return h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:14px" },
       h("div", { class: "me-head" },
         h("div", { class: "bigrank num", text: "#" + (mi + 1) }),
@@ -2076,7 +2083,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       return line([h("b", { text: "Round " + R + ": " }), "not paired this round."]);
     }
     var c = cutoffMs();
-    return line(c ? "Pairings for Round " + R + " will be out after challenges close on " + fmtUtc(c) + "." : "Pairings for Round " + R + " have not been posted yet.");
+    return line(c ? ["Pairings for Round " + R + " will be out after challenges close on ", timeSpan(c, fmtDeadline(c)), "."] : "Pairings for Round " + R + " have not been posted yet.");
   }
   function gameList(games) {
     if (!games.length) return h("p", { class: "muted", text: "No games yet." });
@@ -2127,14 +2134,14 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("section", { class: "panel" },
         h("h2", {}, h("span", {}, p.name + (onLadder && typeof ratingTag === "function" ? ratingTag(p) : ""), h("span", { class: "muted", style: "font-weight:400", text: " - " }), h("a", { class: "small", style: "font-weight:400", href: "https://lichess.org/@/" + encodeURIComponent(p.name), target: "_blank", rel: "noopener" }, "View on Lichess")), onLadder ? h("span", { class: "muted small num", text: "#" + (i + 1) + " on the ladder" }) : null),
         onLadder ? null : h("p", { class: "withdrawn" }, h("b", { text: "Withdrawn. " }), "This player is no longer on the ladder."),
-        h("div", { class: "tiles" },
-          tile("On the ladder since", joined || (first ? "Round " + first : "Unknown"), joined ? (first ? "First seen in round " + first : null) : (first ? "Start date not set" : null)),
-          tile("Rounds played", String(dec.length), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null) || (games.length - dec.length ? (games.length - dec.length) + " without a result" : null))),
         field("availability", "Availability", "pf-av"),
         field("timeControl", "Preferred time control", "pf-tc"),
         canEdit ? h("div", { class: "row" }, h("button", { disabled: busy, onclick: saveProfile }, "Save")) : null),
       h("section", { class: "panel" },
         h("h2", { text: "Record" }),
+        h("div", { class: "tiles" },
+          tile("On the ladder since", joined || (first ? "Round " + first : "Unknown"), joined ? (first ? "First seen in round " + first : null) : (first ? "Start date not set" : null)),
+          tile("Rounds played", String(dec.filter(function (g) { return !g.forfeit || g.res === "W"; }).length), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null))),
         dec.length ? h("div", { style: "display:flex;flex-direction:column;gap:22px" },
           h("div", { class: "subsec" },
             h("h3", { text: "Wins, Draws, Losses" }),
@@ -2390,8 +2397,8 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function schedulingWarning() {
     var dl = deadlines(); if (!dl.contact && !dl.finish) return null;
     return h("div", { class: "notice warn", style: "margin:0 0 12px;padding:10px 12px;border:1px solid var(--warn);border-radius:8px" },
-      dl.contact ? h("div", {}, h("strong", { text: "Contact your opponent by " + fmtDeadline(dl.contact) + "." })) : null,
-      dl.finish ? h("div", {}, h("strong", { text: "Games must be finished by " + fmtDeadline(dl.finish) + "." })) : null);
+      dl.contact ? h("div", {}, h("strong", {}, "Contact your opponent by ", timeSpan(dl.contact, fmtDeadline(dl.contact)), ".")) : null,
+      dl.finish ? h("div", {}, h("strong", {}, "Games must be finished by ", timeSpan(dl.finish, fmtDeadline(dl.finish)), ".")) : null);
   }
   /* "You are playing COLOR against PLAYER." for the selected or logged-in player. */
   function youLine(doc) {
