@@ -123,15 +123,42 @@ button[disabled] { opacity: 0.45; cursor: not-allowed; }
 .subsec:not(.plain) { border: 2px solid var(--line); border-radius: 10px; padding: 12px; background: var(--surface2); }
 .subsec:not(.plain) .tile { background: var(--surface); }
 .subsec h3 { margin: 0; }
+.withdrawn { margin: 0; font-size: 16px; padding: 8px 12px; border-left: 4px solid var(--warn, #b7791f); background: var(--surface2); border-radius: 4px; }
+.combo { position: relative; }
+.profsearch input[type="text"] { width: 100%; font: inherit; font-weight: 500; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; min-height: 42px; }
+.suggest { position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 20; margin: 0; padding: 4px; list-style: none; max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.18); }
+.suggest .sg { padding: 9px 10px; border-radius: 4px; font-weight: 500; cursor: pointer; }
+.suggest .sg.on, .suggest .sg:hover { background: var(--surface2); }
+.rstats { display: flex; flex-direction: column; gap: 18px; padding: 8px 0 0 16px; margin-left: 4px; border-left: 2px solid var(--line); }
+.rgroup { display: flex; flex-direction: column; gap: 6px; }
+.rgroup h4 { margin: 0; font-size: 15px; text-transform: uppercase; letter-spacing: 0.07em; background: var(--surface2); border-left: 5px solid var(--accent); border-radius: 4px; padding: 7px 10px; color: var(--ink); }
+.rline { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--line); }
+.rline .lbl { font-size: 14px; color: var(--muted); }
+.rline .val { font-size: 16px; }
+details.rounddet > summary { font-weight: 600; }
+details.statsdet > summary { list-style: none; text-align: center; background: var(--surface2); border: 2px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+details.statsdet > summary::-webkit-details-marker { display: none; }
+details.statsdet > summary::after { content: "  \25BE"; }
+details.statsdet[open] > summary::after { content: "  \25B4"; }
+.pairlist li { padding: 8px 10px; border-radius: 4px; }
+.pairlist li:nth-child(odd) { background: var(--surface2); }
+.thisround { margin: 0; font-size: 16px; }
+.gamerow { padding: 8px 0; border-top: 1px solid var(--line); }
+.gamerow:first-child { border-top: none; }
 .tiles.three .tile { min-width: 0; padding-left: 9px; padding-right: 9px; }
 .tiles.three .tile .lbl { letter-spacing: 0; overflow-wrap: anywhere; }
 .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tile .val.sm { font-size: 18px; line-height: 1.35; display: flex; flex-direction: column; font-weight: 700; }
 .hdr-tools { margin-left: auto; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .hdr-tools .theme { margin-left: 0; }
-.viewtoggle { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.viewtoggle button { background: none; border: none; border-radius: 0; color: var(--muted); padding: 4px 9px; font-size: 14px; min-height: 0; }
-.viewtoggle button[aria-pressed="true"] { background: var(--surface2); color: var(--ink); font-weight: 600; }
+.viewtoggle, .hdr-tools .theme { display: flex; gap: 0; align-self: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.viewtoggle button, .hdr-tools .theme button { background: none; border: none; border-radius: 0; color: var(--muted); padding: 5px 10px; font-size: 14px; line-height: 1.2; min-height: 0; opacity: 1; }
+.hdr-tools .theme button { line-height: 0; padding: 7px 10px; }
+.viewtoggle button + button, .hdr-tools .theme button + button { border-left: 1px solid var(--line); }
+.viewtoggle button[aria-pressed="true"], .hdr-tools .theme button[aria-pressed="true"] { background: var(--surface2); color: var(--ink); font-weight: 600; }
+.hdr-tools { gap: 12px; align-items: stretch; }
+.viewtoggle, .hdr-tools .theme { align-self: stretch; }
+.viewtoggle button { display: flex; align-items: center; }
 .tile .lbl { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .tile .val { font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
 .tile .sub { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
@@ -524,8 +551,14 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   /* ---------- challenge cutoff (UTC) ---------- */
   function fmtUtc(ms) { return new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
-  function inputUtc(ms) { return ms ? new Date(ms).toISOString().slice(0, 16) : ""; }
-  function parseUtc(v) { if (!v) return null; var t = Date.parse(v + ":00Z"); return isFinite(t) ? t : NaN; }
+  function inputUtc(ms) { return ms ? new Date(ms).toISOString().slice(0, 16).replace("T", " ") : ""; }
+  function parseUtc(v) {
+    v = String(v || "").trim(); if (!v) return null;
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(v); if (!m) return NaN;
+    var hh = Number(m[4]), mm = Number(m[5]); if (hh > 23 || mm > 59) return NaN;
+    var t = Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T" + (hh < 10 ? "0" : "") + hh + ":" + m[5] + ":00Z");
+    return isFinite(t) ? t : NaN;
+  }
   function cutoffMs() { return ladder && ladder.cutoff ? ladder.cutoff : null; }
   /* Players can't change challenges after the cutoff. Moderators still can. */
   function chalLocked() { var c = cutoffMs(); return !!c && Date.now() >= c && !isAdmin; }
@@ -540,13 +573,13 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       : "Challenges close at " + fmtUtc(c) + "." });
   }
   function nextCutoffField() {
-    return h("label", { class: "field", for: "next-cutoff" }, "Challenge cutoff for round " + (round() + 1) + " (UTC, leave empty for none)",
-      h("input", { id: "next-cutoff", type: "datetime-local", value: nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; } }));
+    return h("label", { class: "field", for: "next-cutoff" }, "Challenge cutoff for round " + (round() + 1) + " (UTC, 24-hour, YYYY-MM-DD HH:MM, leave empty for none)",
+      h("input", { id: "next-cutoff", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: nextCutoff, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { nextCutoff = e.target.value; } }));
   }
   function saveCutoff() {
     act(async function () {
       var t = parseUtc(cutoffText == null ? inputUtc(cutoffMs()) : cutoffText);
-      if (t !== null && isNaN(t)) throw new Error("Enter the cutoff as a date and time.");
+      if (t !== null && isNaN(t)) throw new Error("Enter the cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, for example 2026-11-30 18:00.");
       await db.doc("ladder/current").update({ cutoff: t });
       cutoffText = null;
     }, "Challenge cutoff saved.");
@@ -556,8 +589,8 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     return h("div", { style: "display:flex;flex-direction:column;gap:8px" },
       h("p", { class: "small muted", text: cur ? "Challenge cutoff: " + fmtUtc(cur) + (Date.now() >= cur ? " (closed to players)." : ".") : "No challenge cutoff set. Players can change challenges any time." }),
       h("div", { class: "row" },
-        h("label", { class: "field", for: "cutoff-in" }, "Change cutoff (UTC)",
-          h("input", { id: "cutoff-in", type: "datetime-local", value: cutoffText == null ? inputUtc(cur) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; } })),
+        h("label", { class: "field", for: "cutoff-in" }, "Change cutoff (UTC, 24-hour, YYYY-MM-DD HH:MM)",
+          h("input", { id: "cutoff-in", type: "text", inputmode: "numeric", maxlength: "16", placeholder: "YYYY-MM-DD HH:MM", value: cutoffText == null ? inputUtc(cur) : cutoffText, style: "font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;max-width:100%", oninput: function (e) { cutoffText = e.target.value; } })),
         h("button", { class: "ghost", disabled: busy, onclick: saveCutoff }, "Save cutoff")));
   }
   /* Games in the saved pairings that still need a result, or a game link where one is required. */
@@ -565,7 +598,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function roundProblems(sv) {
     var out = [];
     ((sv && sv.pairs) || []).forEach(function (g, i) {
-      var lab = "Board " + (g.board || i + 1) + " (" + g.bName + " vs " + g.aName + ")";
+      var lab = "Pairing " + (g.board || i + 1) + " (" + g.bName + " vs " + g.aName + ")";
       if (!resultKind(g.result).kind) out.push(lab + " has no result");
       else if (needsLink(g.result) && !/^https:\/\//i.test(g.link || "")) out.push(lab + " needs a game link");
     });
@@ -583,24 +616,27 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   function takeBye() {
     act(async function () {
+      needChalOpen();
       if (derive().byeNow.has(meId)) throw new Error("You already requested a bye this round.");
       await db.collection("moves").add({ type: "bye", uid: myUid(), playerId: meId, round: round(), at: Date.now() });
     }, "Bye requested. The moderator can see it.");
   }
   function cancelBye() {
     act(async function () {
+      needChalOpen();
       var id = derive().byeNow.get(meId);
       if (id) await db.doc("moves/" + id).delete();
     }, "Bye request cancelled.");
   }
   function restoreImmunity() {
     act(async function () {
+      needChalOpen();
       var mine = moves.filter(function (m) { return m.type === "revoke" && m.playerId === meId; });
       for (var i = 0; i < mine.length; i++) await db.doc("moves/" + mine[i].id).delete();
     }, "Immunity restored.");
   }
   function revokeImmunity() {
-    act(function () { return db.collection("moves").add({ type: "revoke", uid: myUid(), playerId: meId, at: Date.now() }); }, "Immunity revoked.");
+    act(function () { needChalOpen(); return db.collection("moves").add({ type: "revoke", uid: myUid(), playerId: meId, at: Date.now() }); }, "Immunity revoked.");
   }
 
   /* moderator */
@@ -628,8 +664,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   /* Builds one set of pairings. `forced` is a list of {c, t} pairs the moderator chose by hand; they are fixed first.
      Only requested challenges are paired automatically. Players who earned immunity (even if they revoked it) are handled
      first, higher ranked first, then everyone else from the top of the ladder down. */
-  function computePairings(d, forced) {
-    forced = forced || [];
+  function computePairings(d, forced, banned) {
+    forced = forced || []; banned = banned || [];
+    var isBanned = function (x, y) { return banned.some(function (f) { return (f.c === x && f.t === y) || (f.c === y && f.t === x); }); };
     var ps = players(), maxJ = maxJump(), hist = recentPairs();
     var last = lastOpponents();
     var blockedPair = function (x, y) { return last[x] === y && last[y] === x; };
@@ -662,13 +699,14 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var order = Array.from(wants.keys()).filter(function (id) { return !onBye(id) && !taken.has(id); });
     order.sort(function (x, y) { return (held(x) ? 0 : 1) - (held(y) ? 0 : 1) || pos[x] - pos[y]; });
     var reachOf = function (c, t) { return pos[t] < pos[c] && (pos[c] - pos[t] <= maxJ || isNewPlayer(c)); };
-    var usable = function (c, t) { return !taken.has(t) && !onBye(t) && !shield(t) && reachOf(c, t) && !blockedPair(c, t); };
+    var usable = function (c, t) { return !taken.has(t) && !onBye(t) && !shield(t) && reachOf(c, t) && !blockedPair(c, t) && !isBanned(c, t); };
     order.forEach(function (c) {
       if (taken.has(c)) return;
       var why = [], ticked = [];
       wants.get(c).forEach(function (t) {
         var nm = ps[pos[t]].name;
         if (!reachOf(c, t)) why.push(nm + " is out of reach");
+        else if (isBanned(c, t)) why.push("the pairing with " + nm + " was removed");
         else if (blockedPair(c, t)) why.push("your last game was against " + nm);
         else if (shield(t)) why.push(nm + " is immune");
         else if (onBye(t)) why.push(nm + " is on a bye");
@@ -695,12 +733,12 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var asked = new Set(wants.keys());
     var byes = ps.filter(function (p) { return onBye(p.id); }).map(function (p) { return p.id; });
     var others = ps.filter(function (p) { return !taken.has(p.id) && !onBye(p.id) && !asked.has(p.id); }).map(function (p) { return p.id; });
-    return { pairs: pairs, unpaired: unpaired, byes: byes, others: others, forced: forced };
+    return { pairs: pairs, unpaired: unpaired, byes: byes, others: others, forced: forced, banned: banned };
   }
   function savePairings(att) {
     var r = round();
     act(async function () {
-      await db.doc("pairings/round-" + r).set({ round: r, savedAt: Date.now(), pairs: att.res.pairs, byes: att.res.byes, start: currentStart() });
+      await db.doc("pairings/round-" + r).set({ round: r, savedAt: Date.now(), pairs: att.res.pairs.slice().sort(function (x, y) { return x.bRank - y.bRank; }), byes: att.res.byes, start: currentStart() });
       attempts = []; confirmKey = null;
     }, "Pairings Attempt " + att.n + " saved for round " + r + ". The other sets were discarded.");
   }
@@ -944,7 +982,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   function exportPairings(shown) {
     if (!downloads || !shown) return;
     function q(s) { s = String(s); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
-    var lines = ["Board,White (challenger),Rank,Black (challenged),Rank,Result,Game URL"];
+    var lines = ["Pairing,White (challenger),Rank,Black (challenged),Rank,Result,Game URL"];
     shown.pairs.forEach(function (p, i) { lines.push([i + 1, q(p.bName), p.bRank, q(p.aName), p.aRank, q(p.result || ""), q(p.link || "")].join(",")); });
     downloads.save({ filename: "pairings-round-" + round() + ".csv", data: lines.join("\n") })
       .then(function () { toast("Pairings exported."); })
@@ -999,7 +1037,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       if (bad.length) throw new Error("Can't start the next round. " + bad.slice(0, 4).join("; ") + ".");
       if (saved && (saved.pairs || []).length && !saved.nextLadder) throw new Error("Apply results first, so the new ladder is ready.");
       var nc = parseUtc(nextCutoff);
-      if (nc !== null && isNaN(nc)) throw new Error("Enter the challenge cutoff as a date and time, or leave it empty.");
+      if (nc !== null && isNaN(nc)) throw new Error("Enter the challenge cutoff as YYYY-MM-DD HH:MM in 24-hour UTC time, or leave it empty.");
       var curCh = currentChallengers(d);
       var res = applyInactivity(saved ? (saved.nextLadder ? appliedLadder(saved) : ladderAfter(saved)) : players().map(function (q) { return Object.assign({}, q); }), curCh);
       var chIds = Array.from(curCh);
@@ -1238,7 +1276,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     if (immune) chips.push(chip("Immune", "immune"));
     if (revoked) chips.push(chip("Immunity revoked", ""));
     if (onBye) chips.push(chip("Bye requested", "bye"));
-    if (mine.length) chips.push(chip("Open challenge", ""));
     var lo = Math.max(1, mi + 1 - maxJump()), hi = mi;
     var reach = mi === 0 ? "You are at the top. Nobody to challenge."
       : isNewPlayer(me.id) ? "You're new this round, so you can challenge anyone above you (#1 to #" + hi + ")."
@@ -1251,24 +1288,25 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       byeBlock = confirmKey === "cancelbye"
         ? confirmBox("Cancel your bye request for this round?", "Cancel request", cancelBye)
         : h("div", { class: "action" }, h("div", { class: "what" }, h("b", { text: "Bye requested for round " + round() }), h("span", { class: "muted small", text: "The moderator can see your request. You can't send challenges while it stands." })),
-            h("button", { class: "ghost", disabled: busy || !canWrite, onclick: function () { ask("cancelbye"); } }, "Cancel request"));
+            h("button", { class: "ghost", disabled: busy || !canChal(), onclick: function () { ask("cancelbye"); } }, "Cancel request"));
     } else {
       byeBlock = confirmKey === "bye"
         ? confirmBox("Request a bye for round " + round() + "? You won't be able to send challenges this round.", "Request bye", takeBye)
         : h("div", { class: "action" }, h("div", { class: "what" }, h("b", { text: "Request a bye" }), h("span", { class: "muted small", text: "Sit out this round. The moderator sees who has asked." })),
-            h("button", { disabled: busy || !canWrite, onclick: function () { ask("bye"); } }, "Request a bye"));
+            h("button", { disabled: busy || !canChal(), onclick: function () { ask("bye"); } }, "Request a bye"));
     }
     acts.push(byeBlock);
 
     // Revoke immunity
     if (immune) {
       acts.push(h("div", { class: "action" }, h("div", { class: "what" }, h("b", { text: "Revoke your immunity" }), h("span", { class: "muted small", text: "Gives up your immune status. You can restore it later." })),
-            h("button", { class: "danger", disabled: busy || !canWrite, onclick: revokeImmunity }, "Revoke immunity")));
+            h("button", { class: "danger", disabled: busy || !canChal(), onclick: revokeImmunity }, "Revoke immunity")));
     } else if (revoked) {
       acts.push(h("div", { class: "action" }, h("div", { class: "what" }, h("b", { text: "Restore your immunity" }), h("span", { class: "muted small", text: "Becomes immune again when pairings are run." })),
-        h("button", { disabled: busy || !canWrite, onclick: restoreImmunity }, "Restore immunity")));
+        h("button", { disabled: busy || !canChal(), onclick: restoreImmunity }, "Restore immunity")));
     }
 
+    if (chalLocked()) acts.push(h("p", { class: "small muted", text: "Challenges, bye requests and immunity changes closed at " + fmtUtc(cutoffMs()) + ". Ask a moderator if something needs to change." }));
     return h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:14px" },
       h("div", { class: "me-head" },
         h("div", { class: "bigrank num", text: "#" + (mi + 1) }),
@@ -1320,8 +1358,6 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
             onchange: function (e) { setPreference(p.id, Number(e.target.value)); } }, opts));
         }
       }
-      if (isAdmin && hasImmunity(p) && d.revoked.has(p.id)) act.push(h("button", { class: "link", disabled: busy, onclick: function () { toggleImmunity(p); }, title: "Moderator: undo this player's revoked immunity" }, "Restore immunity"));
-      else if (isAdmin && ladder.source !== "sheet" && !earnedImmune().set) act.push(h("button", { class: "link", disabled: busy, onclick: function () { toggleImmunity(p); }, title: "Moderator: turn immunity on or off" }, p.immune ? "Remove immunity" : "Grant immunity"));
       return h("li", { class: (inReach ? "reach " : "") + (isMe ? "me" : "") },
         h("div", { class: "rk num" }, "#" + (i + 1), delta),
         h("div", { class: "nm" }, profLink(p.id, p.name + ratingTag(p)), chips.length ? h("div", { class: "chips" }, chips) : null),
@@ -1506,7 +1542,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("p", { class: "small muted", text: "Each player's largest climb between the ladders at the start of two consecutive rounds. Round 1 is not counted. The biggest jump overall is highlighted." }),
       h("div", { class: "stat-list" }, rows.map(function (e) {
         return h("div", { class: "stat-row jump" + (e.id === meId ? " mine" : ""), style: "background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 12px;grid-template-columns:minmax(0,1fr) auto" },
-          h("span", { class: "nm" }, e.now ? profLink(e.id, e.name) : e.name, (e.id === meId ? " (you)" : "") + (e.now ? "" : " (off ladder)")),
+          h("span", { class: "nm" }, profLink(e.id, e.name), (e.id === meId ? " (you)" : "") + (e.now ? "" : " (off ladder)")),
           h("span", { class: "num" + (e.gain === top ? " top" : ""), text: e.gain + (e.gain === 1 ? " rank" : " ranks") + ", Round " + e.R + "-" + (e.R + 1) + " (#" + e.from + " to #" + e.to + ")" }));
       })));
   }
@@ -1524,7 +1560,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("div", { class: "stat-list" }, rows.map(function (e) {
         return h("details", { class: e.id === meId ? "mine" : "" },
           h("summary", {}, h("div", { class: "stat-row" },
-            h("span", { class: "nm" }, e.now ? profLink(e.id, e.name) : e.name, (e.id === meId ? " (you)" : "") + (e.now ? "" : " (off ladder)")),
+            h("span", { class: "nm" }, profLink(e.id, e.name), (e.id === meId ? " (you)" : "") + (e.now ? "" : " (off ladder)")),
             cell(e.c[0], 0), cell(e.c[1], 1), cell(e.c[2], 2), cell(e.total, 3))),
           h("div", { class: "stat-body" }, [1, 2, 3].map(function (k) {
             return h("div", {}, h("b", { text: "#" + k + ": " }), e.r[k].length ? "round" + (e.r[k].length === 1 ? " " : "s ") + rangeText(e.r[k]) : h("span", { class: "muted", text: "none" }));
@@ -1625,10 +1661,99 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { try { location.hash = ""; } catch (x) {} }
     render();
   }
-  window.addEventListener("hashchange", function () { var id = profHash(); if (id !== profileId) { profileId = id; profileDraft = null; render(); } });
+  function roundHash() { var m = /^#round-(\d+)$/.exec(location.hash || ""); return m ? Number(m[1]) : null; }
+  function openRound(R) {
+    profileId = null; profileDraft = null; tab = "rounds"; pastOpen.add(R); scrollRoundTo = R;
+    try { location.hash = "round-" + R; } catch (e) {}
+    render();
+    setTimeout(scrollToRound, 60);
+  }
+  function scrollToRound() {
+    if (scrollRoundTo == null) return;
+    var el = document.getElementById("round-" + scrollRoundTo);
+    if (el) { try { el.scrollIntoView({ block: "start" }); } catch (e) {} scrollRoundTo = null; }
+  }
+  window.addEventListener("hashchange", function () {
+    var rh = roundHash();
+    if (rh != null) { profileId = null; profileDraft = null; tab = "rounds"; pastOpen.add(rh); scrollRoundTo = rh; render(); setTimeout(scrollToRound, 60); return; }
+    var id = profHash(); if (id !== profileId) { profileId = id; profileDraft = null; render(); }
+  });
   /* A player's name, as a link to their profile when they are on the ladder. */
+  /* A player's name from the ladder, any past game, a card, or a round's starting order; null if never seen. */
+  function profileName(id) {
+    var i = indexOf(id);
+    if (i >= 0) return players()[i].name;
+    var nm = null;
+    pairingsDocs.forEach(function (doc) {
+      (doc.pairs || []).forEach(function (g) { if (g.a === id && g.aName) nm = g.aName; if (g.b === id && g.bName) nm = g.bName; });
+    });
+    if (nm) return nm;
+    var c = cardDocs.find(function (k) { return k.playerId === id && k.name; });
+    if (c) return c.name;
+    var seen = pairingsDocs.some(function (doc) { return doc.start && doc.start[id] != null; });
+    return seen ? id : null;
+  }
+  var profQuery = "", profMsg = "";
+  function allProfiles() {
+    var seen = {}, out = [];
+    var add = function (id, name) { if (id && name && !seen[id]) { seen[id] = 1; out.push({ id: id, name: String(name) }); } };
+    players().forEach(function (q) { add(q.id, q.name); });
+    pairingsDocs.forEach(function (doc) { (doc.pairs || []).forEach(function (g) { add(g.a, g.aName); add(g.b, g.bName); }); });
+    return out.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+  }
+  function profileSearch() {
+    var opts = allProfiles(), active = -1, shown = [], input = null;
+    var list = h("ul", { class: "suggest", role: "listbox", "aria-label": "Matching players" });
+    list.hidden = true;
+    var matches = function () {
+      var q = profQuery.trim().toLowerCase();
+      var m = opts.filter(function (o) { return !q || o.name.toLowerCase().indexOf(q) >= 0; });
+      if (q) m.sort(function (a, b) { return (a.name.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.name.toLowerCase().indexOf(q) === 0 ? 0 : 1); });
+      return m;
+    };
+    var pick = function (o) {
+      profQuery = ""; profMsg = ""; list.hidden = true;
+      try { if (input) input.blur(); } catch (e) {}
+      openProfile(o.id);
+    };
+    var paint = function () {
+      list.textContent = "";
+      shown.forEach(function (o, k) {
+        list.appendChild(h("li", { role: "option", class: "sg" + (k === active ? " on" : ""), "aria-selected": String(k === active), onmousedown: function (e) { e.preventDefault(); pick(o); } },
+          o.name, indexOf(o.id) < 0 ? h("span", { class: "muted small", text: "  (withdrawn)" }) : null));
+      });
+      list.hidden = !shown.length;
+    };
+    var refresh = function () { shown = matches(); active = profQuery.trim() && shown.length ? 0 : -1; paint(); };
+    var go = function () {
+      if (active >= 0 && shown[active]) { pick(shown[active]); return; }
+      var q = profQuery.trim().toLowerCase(); if (!q) return;
+      var m = opts.find(function (o) { return o.name.toLowerCase() === q; });
+      if (m) { pick(m); return; }
+      try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+      profMsg = "No player matches \"" + profQuery.trim() + "\". Pick a name from the list."; render();
+    };
+    input = h("input", { id: "prof-search", type: "text", autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-controls": "prof-list", placeholder: "Start typing a name", value: profQuery,
+      onfocus: refresh,
+      onblur: function () { list.hidden = true; },
+      oninput: function (e) { profQuery = e.target.value; profMsg = ""; refresh(); },
+      onkeydown: function (e) {
+        if (e.key === "ArrowDown") { e.preventDefault(); if (!shown.length) refresh(); active = Math.min(active + 1, shown.length - 1); paint(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(active - 1, 0); paint(); }
+        else if (e.key === "Tab" && !list.hidden && shown.length) {
+          var next = e.shiftKey ? active - 1 : active + 1;
+          if (next >= 0 && next < shown.length) { e.preventDefault(); active = next; paint(); var on = list.querySelector(".sg.on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" }); }
+        }
+        else if (e.key === "Enter") { e.preventDefault(); go(); }
+        else if (e.key === "Escape") { list.hidden = true; }
+      } });
+    list.id = "prof-list";
+    return h("section", { class: "panel profsearch" },
+      h("label", { class: "field", for: "prof-search" }, "Find a player", h("div", { class: "combo" }, input, list)),
+      profMsg ? h("p", { class: "small warn-text", text: profMsg }) : null);
+  }
   function profLink(id, label) {
-    if (indexOf(id) < 0) return h("span", { text: label });
+    if (!profileName(id)) return h("span", { text: label });
     return h("a", { class: "namelink", href: "#profile-" + id, title: "View profile", onclick: function (e) { e.preventDefault(); e.stopPropagation(); openProfile(id); } }, label);
   }
   function profileOf(id) { return profileDocs.find(function (x) { return x.id === id; }) || null; }
@@ -1649,7 +1774,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         else if (k.kind === "loss") res = white ? "L" : "W";
         else if (k.kind === "draw") res = "D";
         else if (k.kind === "none") res = "N";
-        out.push({ round: doc.round, white: white, opp: white ? g.a : g.b, oppName: white ? g.aName : g.bName, res: res, forfeit: k.forfeit });
+        out.push({ round: doc.round, white: white, opp: white ? g.a : g.b, oppName: white ? g.aName : g.bName, res: res, forfeit: k.forfeit, link: g.link || "" });
       });
     });
     return out;
@@ -1667,7 +1792,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     if (points.length < 2) return h("p", { class: "muted", text: points.length ? "Rank history appears once there are two rounds of data." : "No rank history yet." });
     var rlo = Math.min.apply(null, points.map(function (q) { return q.rank; })), rhi = Math.max.apply(null, points.map(function (q) { return q.rank; }));
     var lo = rlo <= 5 ? 1 : Math.floor(rlo / 5) * 5, hi = Math.max(lo + 5, Math.ceil(rhi / 5) * 5);
-    var W = 600, L = 58, R = 20, T = 20, B = 36, H = Math.min(520, Math.max(240, T + B + (hi - lo) / 5 * 34));
+    var W = 600, L = 58, R = 20, T = 64, B = 36, H = Math.min(520, Math.max(240, T + B + (hi - lo) / 5 * 34));
     var x0 = points[0].round, x1 = points[points.length - 1].round;
     var X = function (r) { return L + (x1 === x0 ? 0 : (r - x0) / (x1 - x0)) * (W - L - R); };
     var Y = function (k) { return T + (k - lo) / (hi - lo) * (H - T - B); };
@@ -1685,6 +1810,14 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       var c = mkn("circle", { cx: X(q.round), cy: Y(q.rank), r: q.rank === rlo ? 5 : 3, class: q.rank === rlo ? "best" : "dot" });
       c.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank));
       svg.appendChild(c);
+      if (q.rank <= 3 && q.round >= 2) {
+        var kind = q.rank === 1 ? "crown" : "cup", fill = q.rank === 1 ? "#e0a800" : q.rank === 2 ? "#b4bcc6" : "#b87333";
+        var g = mkn("g", { transform: "translate(" + (X(q.round) - 18) + "," + (Y(q.rank) - 50) + ") scale(1.5)", class: "medal", "aria-hidden": "true" });
+        var paths = kind === "crown" ? ["M2 19h20l1.5-11-5.5 4.5L12 4 6.5 12.5.5 8z"] : ["M7 3h10v6a5 5 0 0 1-10 0z", "M7 5H3v2a4 4 0 0 0 4 4M17 5h4v2a4 4 0 0 1-4 4", "M10.5 14h3v4H17v2.5H7V18h3.5z"];
+        paths.forEach(function (d, k) { g.appendChild(mkn("path", { d: d, fill: (kind === "cup" && k === 1) ? "none" : fill, stroke: kind === "cup" && k === 1 ? fill : "#5c4a1c", "stroke-width": kind === "cup" && k === 1 ? 2 : 1, "stroke-linejoin": "round" })); });
+        g.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank + (q.rank === 1 ? " (gold crown)" : q.rank === 2 ? " (silver cup)" : " (bronze cup)")));
+        svg.appendChild(g);
+      }
     });
     return svg;
   }
@@ -1701,8 +1834,34 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       profileDraft = null;
     }, "Profile saved.");
   }
+  function thisRound(id) {
+    var R = round(), doc = pairingsDocs.find(function (x) { return x.round === R; });
+    var g = doc && (doc.pairs || []).find(function (q) { return q.a === id || q.b === id; });
+    var line = function (kids) { return h("p", { class: "thisround" }, kids); };
+    if (g) {
+      var white = g.b === id, oppId = white ? g.a : g.b, oppName = white ? g.aName : g.bName, me = white ? g.bName : g.aName;
+      return line([h("b", { text: "Round " + R + ": " }), "paired with ", profLink(oppId, oppName), ". ", me + " plays " + (white ? "White" : "Black") + ", " + oppName + " plays " + (white ? "Black" : "White") + "."]);
+    }
+    if (doc && (doc.pairs || []).length) {
+      if ((doc.byes || []).indexOf(id) >= 0) return line([h("b", { text: "Round " + R + ": " }), "on a bye."]);
+      return line([h("b", { text: "Round " + R + ": " }), "not paired this round."]);
+    }
+    var c = cutoffMs();
+    return line(c ? "Pairings for Round " + R + " will be out after challenges close on " + fmtUtc(c) + "." : "Pairings for Round " + R + " have not been posted yet.");
+  }
+  function gameList(games) {
+    if (!games.length) return h("p", { class: "muted", text: "No games yet." });
+    return h("ul", { class: "feed gamelist", style: "list-style:none;padding:0;margin:0" }, games.slice().sort(function (a, b) { return b.round - a.round; }).map(function (g) {
+      var label = g.res === "W" ? "Won" : g.res === "L" ? "Lost" : g.res === "D" ? "Draw" : g.res === "N" ? "No result" : "Result not entered";
+      if (g.forfeit && (g.res === "W" || g.res === "L")) label += " by forfeit";
+      return h("li", { class: "gamerow" },
+        h("div", { class: "vs" }, h("a", { class: "namelink meta num", href: "#round-" + g.round, title: "View round " + g.round, onclick: function (e) { e.preventDefault(); openRound(g.round); } }, "Round " + g.round), "  vs ", profLink(g.opp, g.oppName)),
+        h("div", { class: "meta" }, g.white ? "White" : "Black", " · ", label,
+          /^https:\/\//i.test(g.link || "") ? [" · ", h("a", { href: g.link, target: "_blank", rel: "noopener" }, "Game")] : null));
+    }));
+  }
   function profileView(d) {
-    var id = profileId, ps = players(), i = indexOf(id), p = ps[i], prof = profileOf(id) || {};
+    var id = profileId, ps = players(), i = indexOf(id), onLadder = i >= 0, p = onLadder ? ps[i] : { id: id, name: profileName(id) }, prof = profileOf(id) || {};
     var games = gamesOf(id), dec = games.filter(function (g) { return g.res === "W" || g.res === "D" || g.res === "L"; });
     var W = dec.filter(function (g) { return g.res === "W"; }).length, Dr = dec.filter(function (g) { return g.res === "D"; }).length, Lo = dec.filter(function (g) { return g.res === "L"; }).length;
     var rec = function (list) { return { w: list.filter(function (g) { return g.res === "W"; }).length, d: list.filter(function (g) { return g.res === "D"; }).length, l: list.filter(function (g) { return g.res === "L"; }).length }; };
@@ -1717,7 +1876,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     var mostPlayed = tally(dec), mostBeaten = tally(dec.filter(function (g) { return g.res === "W"; }));
     var starts = startsByRound();
     var points = Object.keys(starts).map(Number).sort(function (a, b) { return a - b; }).filter(function (R) { return starts[R][id] != null; }).map(function (R) { return { round: R, rank: starts[R][id] }; });
-    var peak = points.length ? Math.min.apply(null, points.map(function (q) { return q.rank; })) : i + 1;
+    var peak = points.length ? Math.min.apply(null, points.map(function (q) { return q.rank; })) : (onLadder ? i + 1 : null);
     var peakRounds = points.filter(function (q) { return q.rank === peak; }).map(function (q) { return q.round; });
     var pod = podiumStats().find(function (e) { return e.id === id; });
     var jump = jumpStats().find(function (e) { return e.id === id; });
@@ -1736,14 +1895,12 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
         h("span", { class: "small muted num", id: id2 + "-n", text: (dr[key] || "").length + " / 200" }));
     };
     var kids = [
-      h("div", { class: "row", style: "justify-content:space-between" },
-        h("button", { class: "ghost", onclick: closeProfile }, "Back"),
-        h("a", { href: "https://lichess.org/@/" + encodeURIComponent(p.name), target: "_blank", rel: "noopener" }, "View on Lichess")),
       h("section", { class: "panel" },
-        h("h2", {}, p.name, h("span", { class: "muted small num", text: "#" + (i + 1) + " on the ladder" })),
+        h("h2", {}, h("span", {}, p.name + (onLadder && typeof ratingTag === "function" ? ratingTag(p) : ""), h("span", { class: "muted", style: "font-weight:400", text: " - " }), h("a", { class: "small", style: "font-weight:400", href: "https://lichess.org/@/" + encodeURIComponent(p.name), target: "_blank", rel: "noopener" }, "View on Lichess")), onLadder ? h("span", { class: "muted small num", text: "#" + (i + 1) + " on the ladder" }) : null),
+        onLadder ? thisRound(id) : h("p", { class: "withdrawn" }, h("b", { text: "Withdrawn. " }), "This player is no longer on the ladder."),
         h("div", { class: "tiles" },
           tile("On the ladder since", joined || (first ? "Round " + first : "Unknown"), joined ? (first ? "First seen in round " + first : null) : (first ? "Start date not set" : null)),
-          tile("Rounds played", String(dec.length), games.length - dec.length ? (games.length - dec.length) + " without a result" : null)),
+          tile("Rounds played", String(dec.length), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null) || (games.length - dec.length ? (games.length - dec.length) + " without a result" : null))),
         field("availability", "Availability", "pf-av"),
         field("timeControl", "Preferred time control", "pf-tc"),
         canEdit ? h("div", { class: "row" }, h("button", { disabled: busy, onclick: saveProfile }, "Save")) : null),
@@ -1759,15 +1916,14 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
           h("div", { class: "subsec plain" },
             h("div", { class: "tiles three" },
             tile("Longest win streak", best + (best === 1 ? " game" : " games"), null),
-            tile("Byes taken", String(d.byeCount.get(id) || 0), null),
             mostPlayed ? tile("Most played", profLink(mostPlayed.id, mostPlayed.name), mostPlayed.n + (mostPlayed.n === 1 ? " game" : " games")) : null,
             mostBeaten ? tile("Most beaten", profLink(mostBeaten.id, mostBeaten.name), mostBeaten.n + (mostBeaten.n === 1 ? " win" : " wins")) : null)))
           : h("p", { class: "muted", text: "No finished games yet." })),
       h("section", { class: "panel" },
         h("h2", { text: "Ladder Rankings" }),
         h("div", { class: "tiles" },
-          tile("Current rank", "#" + (i + 1), null),
-          tile("Highest rank", "#" + peak, peakRounds.length ? "Round " + (peakRounds.length > 3 ? peakRounds[0] + " and " + (peakRounds.length - 1) + " more" : peakRounds.join(", ")) : null),
+          tile("Current rank", onLadder ? "#" + (i + 1) : "Withdrawn", null),
+          tile("Highest rank", peak ? "#" + peak : "None", peakRounds.length ? "Round " + (peakRounds.length > 3 ? peakRounds[0] + " and " + (peakRounds.length - 1) + " more" : peakRounds.join(", ")) : null),
           (function () {
             var c = pod ? pod.c : [0, 0, 0];
             var lines = c.map(function (n, k) { return h("span", { text: n + (n === 1 ? " Round" : " Rounds") + " at #" + (k + 1) }); });
@@ -1776,6 +1932,10 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
           })(),
           tile("Biggest jump", jump ? jump.gain + (jump.gain === 1 ? " rank" : " ranks") : "None yet", jump ? "Round " + jump.R + "-" + (jump.R + 1) + " (#" + jump.from + " to #" + jump.to + ")" : null)),
         rankChart(points, id)),
+      h("section", { class: "panel" },
+        h("h2", { text: "Games" }),
+        gameList(games),
+      ),
       h("section", { class: "panel" },
         h("h2", { text: "Cards" }),
         cards.length ? h("ul", { class: "feed" }, cards.map(function (k) {
@@ -1821,6 +1981,183 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     });
   }
 
+
+  /* ---------- past rounds ---------- */
+  var pastOpen = new Set(), pastStatsOpen = new Set(), recordsOpen = false, scrollRoundTo = null;
+  function fullFrom() {
+    var n = pairingsDocs.filter(function (x) { return !x.imported && (x.pairs || []).length; }).map(function (x) { return x.round; });
+    return n.length ? Math.min.apply(null, n) : 27;
+  }
+  function naText() { return "This information is only available from Round " + fullFrom() + " on."; }
+  function roundLink(R) { return h("a", { class: "namelink", href: "#round-" + R, onclick: function (e) { e.preventDefault(); openRound(R); } }, "Round " + R); }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+  function nameNodes(ids) {
+    var out = [];
+    ids.forEach(function (id, i) { if (i) out.push(", "); out.push(profLink(id, profileName(id) || id)); });
+    return out;
+  }
+  function roundInfo(doc) {
+    var R = doc.round, pairs = doc.pairs || [];
+    var start = doc.start && Object.keys(doc.start).length ? doc.start : (R === round() ? currentStart() : null);
+    var nextDoc = pairingsDocs.find(function (x) { return x.round === R + 1 && x.start && Object.keys(x.start).length; });
+    var after = null;
+    if (nextDoc) after = nextDoc.start;
+    else if (doc.nextLadder && doc.nextLadder.length) { after = {}; doc.nextLadder.forEach(function (id, i) { after[id] = i + 1; }); }
+    else if (R === round() - 1) after = currentStart();
+    var rk = function (id, fb) { return start && start[id] != null ? start[id] : (fb || null); };
+    var games = pairs.map(function (q, i) {
+      var k = resultKind(q.result);
+      return { n: q.board || i + 1, w: q.b, wName: q.bName, wRank: rk(q.b, q.bRank), b: q.a, bName: q.aName, bRank: rk(q.a, q.aRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
+    });
+    var info = { R: R, doc: doc, games: games, start: start, after: after, imported: !!doc.imported };
+    info.ww = games.filter(function (g) { return g.kind === "win"; }).length;
+    info.bw = games.filter(function (g) { return g.kind === "loss"; }).length;
+    info.dr = games.filter(function (g) { return g.kind === "draw"; }).length;
+    info.nr = games.filter(function (g) { return g.kind === "none"; }).length;
+    info.pend = games.filter(function (g) { return !g.kind; }).length;
+    info.ff = games.filter(function (g) { return g.forfeit && (g.kind === "win" || g.kind === "loss"); }).length;
+    info.upsets = [];
+    games.forEach(function (g) {
+      if ((g.kind !== "win" && g.kind !== "loss") || !g.wRank || !g.bRank) return;
+      var wr = g.kind === "win" ? g.wRank : g.bRank, lr = g.kind === "win" ? g.bRank : g.wRank;
+      if (wr > lr) info.upsets.push({ g: g, gap: wr - lr, winner: g.kind === "win" ? g.wName : g.bName, loser: g.kind === "win" ? g.bName : g.wName, wr: wr, lr: lr });
+    });
+    var ranked = games.filter(function (g) { return g.wRank && g.bRank; });
+    info.gaps = ranked.map(function (g) { return g.wRank - g.bRank; });
+    info.climbs = [];
+    if (start && after) Object.keys(start).forEach(function (id) { if (after[id] != null) info.climbs.push({ id: id, delta: start[id] - after[id], from: start[id], to: after[id] }); });
+    var prevDoc = pairingsDocs.find(function (x) { return x.round === R - 1 && x.start && Object.keys(x.start).length; });
+    var prev = prevDoc ? prevDoc.start : null;
+    info.first = !pairingsDocs.some(function (x) { return x.round < R && x.start && Object.keys(x.start).length; });
+    info.joined = start && prev ? Object.keys(start).filter(function (id) { return prev[id] == null; }) : null;
+    info.left = start && prev ? Object.keys(prev).filter(function (id) { return start[id] == null; }) : null;
+    info.size = start ? Object.keys(start).length : null;
+    info.byes = doc.imported ? null : (doc.byes || []);
+    var chs = doc.imported ? null : (R === round() ? Array.from(currentChallengers(derive())) : (doc.challengers || null));
+    info.challengers = chs;
+    return info;
+  }
+  function flatKids(v) { return Array.isArray(v) ? v.reduce(function (o, x) { return o.concat(flatKids(x)); }, []) : (v == null ? [] : [v]); }
+  function rline(label, val) {
+    return h("div", { class: "rline" }, h("span", { class: "lbl", text: label }), val == null ? h("span", { class: "val muted", text: naText() }) : h("span", { class: "val" }, flatKids(val)));
+  }
+  function movementLine(info, label, pick) {
+    if (!info.start || !info.after) return rline(label, info.R === round() ? h("span", { class: "muted", text: "Available once the round is finished." }) : null);
+    return rline(label, pick());
+  }
+  function roundStats(info) {
+    var decided = info.ww + info.bw + info.dr, n = info.games.length;
+    var R = info.R, cur = R === round();
+    var res = [
+      rline("Results", plural(info.ww, "White win") + ", " + plural(info.bw, "Black win") + ", " + plural(info.dr, "draw") + (info.nr ? ", " + plural(info.nr, "game") + " with no result" : "") + (info.pend ? ", " + info.pend + " pending" : "")),
+      rline("Forfeits", String(info.ff)),
+      rline("Challenger (White) win rate", decided ? pct(info.ww, decided) : "n/a"),
+      info.upsets.length ? (function () {
+        var top = Math.max.apply(null, info.upsets.map(function (u) { return u.gap; }));
+        return rline("Biggest Jump", info.upsets.filter(function (u) { return u.gap === top; }).map(function (u) { return h("div", { text: u.winner + " (#" + u.wr + ") beat " + u.loser + " (#" + u.lr + "), " + plural(u.gap, "rank") }); }));
+      })() : null,
+      rline("Challenge rank gap (ranks above)", info.gaps.length ? "Average " + (info.gaps.reduce(function (a, b) { return a + b; }, 0) / info.gaps.length).toFixed(1) + ", largest " + Math.max.apply(null, info.gaps) : null)
+    ].filter(Boolean);
+    var mv = [
+      movementLine(info, "Biggest climb", function () {
+        var up = info.climbs.filter(function (c) { return c.delta > 0; }), top = up.length ? Math.max.apply(null, up.map(function (c) { return c.delta; })) : 0;
+        if (!top) return "No one moved up.";
+        return up.filter(function (c) { return c.delta === top; }).map(function (c) { return h("div", {}, profLink(c.id, profileName(c.id) || c.id), ", up " + plural(c.delta, "rank") + " (#" + c.from + " to #" + c.to + ")"); });
+      }),
+      movementLine(info, "Number one", function () {
+        var b = Object.keys(info.start).find(function (id) { return info.start[id] === 1; }), a = Object.keys(info.after).find(function (id) { return info.after[id] === 1; });
+        if (!a || !b) return "Unknown";
+        return a === b ? [profLink(a, profileName(a) || a), " held #1."] : [profLink(a, profileName(a) || a), " took #1 from ", profLink(b, profileName(b) || b), "."];
+      }),
+      movementLine(info, "Moved into the top 3", function () {
+        var ids = Object.keys(info.after).filter(function (id) { return info.after[id] <= 3 && info.start[id] != null && info.start[id] > 3; });
+        return ids.length ? nameNodes(ids) : "No one.";
+      }),
+      movementLine(info, "Moved out of the top 3", function () {
+        var ids = Object.keys(info.start).filter(function (id) { return info.start[id] <= 3 && info.after[id] != null && info.after[id] > 3; });
+        return ids.length ? nameNodes(ids) : "No one.";
+      })
+    ];
+    var part = [
+      rline("Players on the ladder", info.size != null ? String(info.size) : null),
+      rline("Games played", String(n)),
+      rline("Challenges issued", info.challengers ? (function () {
+        var played = new Set(); info.games.forEach(function (g) { played.add(g.w); played.add(g.b); });
+        var got = info.challengers.filter(function (id) { return played.has(id); }), none = info.challengers.filter(function (id) { return !played.has(id); });
+        return [plural(info.challengers.length, "player") + " issued challenges. " + got.length + " got a game.", none.length ? [" Without a game: ", nameNodes(none), "."] : null];
+      })() : (info.imported ? null : h("span", { class: "muted", text: "Not recorded for this round." }))),
+      info.joined ? rline("Joined the ladder", info.joined.length ? nameNodes(info.joined) : "No one.") : rline("Joined the ladder", info.first ? "This is the first round loaded, so there is nothing to compare." : null),
+      info.left ? rline("Left the ladder", info.left.length ? nameNodes(info.left) : "No one.") : rline("Left the ladder", info.first ? "This is the first round loaded, so there is nothing to compare." : null)
+    ];
+    var grp = function (t, kids) { return h("div", { class: "rgroup" }, h("h4", { text: t }), kids); };
+    return h("div", { class: "rstats" }, grp("Results", res), grp("Movement", mv), grp("Participation", part));
+  }
+  function roundBlock(info) {
+    var R = info.R, g = info.games, sum = "Round " + R + (R === round() ? " (current)" : "") + " · " + plural(g.length, "pairing") + " · " + plural(info.ww, "White win") + " · " + plural(info.bw, "Black win") + " · " + plural(info.dr, "draw");
+    return h("details", { class: "rounddet", id: "round-" + R, open: pastOpen.has(R), ontoggle: function (e) { if (e.target !== e.currentTarget) return; if (e.target.open) pastOpen.add(R); else pastOpen.delete(R); } },
+      h("summary", { text: sum }),
+      h("ul", { class: "feed pairlist", style: "padding:8px 0 0;list-style:none;margin:0" }, g.map(function (x) {
+        return h("li", {},
+          h("div", { class: "vs" }, h("span", { class: "meta num", text: "Pairing " + x.n + "  " }),
+            profLink(x.w, x.wName), x.wRank ? " (#" + x.wRank + ")" : "", " vs ", profLink(x.b, x.bName), x.bRank ? " (#" + x.bRank + ")" : ""),
+          h("div", { class: "meta" }, x.result ? "Result " + x.result : "No result entered",
+            /^https:\/\//i.test(x.link || "") ? [" · ", h("a", { href: x.link, target: "_blank", rel: "noopener" }, "Game")] : null));
+      })),
+      h("details", { class: "rounddet statsdet", style: "margin-top:12px", open: pastStatsOpen.has(R), ontoggle: function (e) { if (e.target !== e.currentTarget) return; if (e.target.open) pastStatsOpen.add(R); else pastStatsOpen.delete(R); } },
+        h("summary", { text: "Round " + R + " Stats" }), roundStats(info)));
+  }
+  function roundRecords(infos) {
+    var done = infos.filter(function (i) { return i.R < round(); });
+    var rows = [];
+    var maxBy = function (label, fn, pool, unit) {
+      var best = 0, rs = [];
+      (pool || done).forEach(function (i) { var v = fn(i); if (v == null) return; if (v > best) { best = v; rs = [i.R]; } else if (v === best && v > 0) rs.push(i.R); });
+      rows.push({ label: label, v: best > 0 ? plural(best, unit[0], unit[1]) : null, rounds: rs, none: !best, native: pool === native });
+    };
+    var native = done.filter(function (i) { return !i.imported; });
+    maxBy("Most pairings", function (i) { return i.games.length; }, null, ["pairing"]);
+    maxBy("Most players on the ladder", function (i) { return i.size; }, null, ["player"]);
+    maxBy("Most White (challenger) wins", function (i) { return i.ww; }, null, ["win"]);
+    maxBy("Most Black (challenged) wins", function (i) { return i.bw; }, null, ["win"]);
+    maxBy("Most draws", function (i) { return i.dr; }, null, ["draw"]);
+    maxBy("Most jumps", function (i) { return i.upsets.length; }, null, ["jump"]);
+    maxBy("Most forfeits", function (i) { return i.ff; }, null, ["forfeit"]);
+    maxBy("Most players issuing challenges", function (i) { return i.challengers ? i.challengers.length : null; }, native, ["player"]);
+    var detail = function (label, fn) {
+      var best = 0, ents = [];
+      done.forEach(function (i) { fn(i).forEach(function (e) { if (e.v > best) { best = e.v; ents = [{ R: i.R, t: e.t }]; } else if (e.v === best && best > 0) ents.push({ R: i.R, t: e.t }); }); });
+      rows.push({ label: label, ents: ents, best: best });
+    };
+    detail("Biggest Jump", function (i) { return i.upsets.map(function (u) { return { v: u.gap, t: u.winner + " (#" + u.wr + ") beat " + u.loser + " (#" + u.lr + "), " + plural(u.gap, "rank") }; }); });
+    detail("Biggest single-round climb", function (i) { return i.climbs.filter(function (c) { return c.delta > 0; }).map(function (c) { return { v: c.delta, t: (profileName(c.id) || c.id) + ", up " + plural(c.delta, "rank") + " (#" + c.from + " to #" + c.to + ")" }; }); });
+    return h("div", { class: "rstats" }, rows.map(function (r) {
+      if (r.ents) return rline(r.label, r.ents.length ? r.ents.map(function (e) { return h("div", {}, roundLink(e.R), ": " + e.t); }) : "None yet.");
+      if (r.none && r.native && !native.length) return rline(r.label, null);
+      if (r.none) return rline(r.label, "None yet.");
+      var links = []; r.rounds.forEach(function (R, k) { if (k) links.push(", "); links.push(roundLink(R)); });
+      return rline(r.label, [r.v + " in ", links, r.native ? " (counted from Round " + fullFrom() + " on)" : ""]);
+    }));
+  }
+  function currentPairingsView(doc) {
+    return h("section", { class: "panel" },
+      h("h2", { text: "Current Pairings" }),
+      h("p", { class: "small muted", text: "Round " + doc.round + ". The first player listed has White." }),
+      h("ol", { class: "feed", style: "list-style:none;padding:0;margin:0" }, (doc.pairs || []).map(function (q, i) {
+        return h("li", {}, h("div", { class: "vs" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }),
+          profLink(q.b, q.bName), " (#" + q.bRank + ") vs ", profLink(q.a, q.aName), " (#" + q.aRank + ")"));
+      })));
+  }
+  function roundsView() {
+    var docs = pairingsDocs.filter(function (x) { return (x.pairs || []).length; }).sort(function (a, b) { return b.round - a.round; });
+    if (!docs.length) return h("section", { class: "panel empty" }, h("h2", { text: "Past Rounds" }), h("p", { class: "muted", text: "No rounds have been loaded yet." }));
+    var infos = docs.map(roundInfo);
+    return h("section", { class: "panel" },
+      h("h2", { text: "Past Rounds" }),
+      h("details", { class: "rounddet", open: recordsOpen, ontoggle: function (e) { if (e.target !== e.currentTarget) return; recordsOpen = e.target.open; } },
+        h("summary", { text: "Round Records" }), roundRecords(infos)),
+      infos.map(roundBlock));
+  }
+
   function roundDetails(doc) {
     var pairs = doc.pairs || [];
     return h("details", { open: openRounds.has(doc.round), ontoggle: function (e) { if (e.target.open) openRounds.add(doc.round); else openRounds.delete(doc.round); } },
@@ -1828,7 +2165,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       h("ul", { class: "feed", style: "padding:8px 0 0;list-style:none" }, pairs.map(function (p, i) {
         return h("li", {},
           h("div", { class: "vs" },
-            h("span", { class: "meta num", text: "Board " + (p.board || i + 1) + "  " }),
+            h("span", { class: "meta num", text: "Pairing " + (p.board || i + 1) + "  " }),
             h("b", { text: p.bName }), p.bRank ? " (#" + p.bRank + ")" : "", " vs ",
             h("b", { text: p.aName }), p.aRank ? " (#" + p.aRank + ")" : "",
             h("div", { class: "meta" }, p.result ? "Result " + p.result : "No result entered",
@@ -1856,34 +2193,83 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" }, kids);
   }
 
-  function pairLi(p, i, editable) {
+  function pairLi(p, i, editable, extra) {
     var meta = function () {
       var t = p.kind === "manual" ? "Set by the moderator." : p.bName + " challenged " + p.aName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
+      if (editable && p.repeatRound) t += " Repeat of round " + p.repeatRound + ".";
       return t;
     };
-    return h("li", { style: p.repeatRound ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
-      h("div", { class: "vs" }, h("span", { class: "meta num", text: "Board " + (i + 1) + "  " }), h("b", { text: p.bName }), " (#" + p.bRank + ") vs ", h("b", { text: p.aName }), " (#" + p.aRank + ")",
-        p.repeatRound ? [" ", chip("Repeat of round " + p.repeatRound, "bye")] : null,
+    var hl = !editable && p.repeatRound;
+    return h("li", { style: hl ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
+      h("div", { class: "vs" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }), h("b", { text: p.bName }), " (#" + p.bRank + ") vs ", h("b", { text: p.aName }), " (#" + p.aRank + ")",
+        hl ? [" ", chip("Repeat of round " + p.repeatRound, "bye")] : null,
         p.kind === "manual" ? [" ", chip("Manual", "")] : null,
         h("div", { class: "meta", text: meta() })),
-      editable ? h("select", { class: "prefsel", id: "res-" + i, "aria-label": "Result for board " + (i + 1), disabled: busy,
+      editable ? h("select", { class: "prefsel", id: "res-" + i, "aria-label": "Result for pairing " + (i + 1), disabled: busy,
         onchange: function (e) { setResult(i, e.target.value); } },
         RESULT_OPTIONS.map(function (o) { return h("option", { value: o[0], selected: o[0] === canonResult(p.result) }, o[1]); })) : null,
-      editable ? h("input", { type: "url", class: "urlin", id: "url-" + i, placeholder: "Game URL, e.g. https://lichess.org/...", value: p.link || "", "aria-label": "Game URL for board " + (i + 1), disabled: busy,
-        onchange: function (e) { setGameUrl(i, e.target.value.trim()); } }) : null);
+      editable ? h("input", { type: "url", class: "urlin", id: "url-" + i, placeholder: "Game URL, e.g. https://lichess.org/...", value: p.link || "", "aria-label": "Game URL for pairing " + (i + 1), disabled: busy,
+        onchange: function (e) { setGameUrl(i, e.target.value.trim()); } }) : null,
+      extra || null);
+  }
+  /* Players a challenger asked for who can be offered in a manual pairing. Players already in a pairing are included. */
+  function candidatesFor(cid, dNow, byes, banned, exclude) {
+    var ps = players(), pos = indexOf(cid);
+    var asked = dNow.pending.filter(function (c) { return c.challengerId === cid; }).map(function (c) { return c.targetId; });
+    return ps.filter(function (q, j) {
+      if (j >= pos || asked.indexOf(q.id) < 0 || q.id === exclude) return false;
+      if (isImmune(q, dNow) || byes.includes(q.id)) return false;
+      return !(banned || []).some(function (f) { return (f.c === cid && f.t === q.id) || (f.c === q.id && f.t === cid); });
+    });
+  }
+  function rerun(forced, banned) {
+    attemptSeq++;
+    attempts.push({ n: attemptSeq, res: computePairings(derive(), forced, banned) });
+    render();
+  }
+  var reselectOpen = {};
+  function pairTools(att, p, i, dNow, partner, banned) {
+    var key = "rs:" + att.n + ":" + i, forced = att.res.forced || [];
+    if (!reselectOpen[key]) {
+      return h("div", { class: "row", style: "margin-top:6px" },
+        h("button", { class: "ghost", disabled: busy, onclick: function () { reselectOpen[key] = true; render(); } }, "Reselect"),
+        h("button", { class: "ghost", disabled: busy, onclick: function () {
+          var f = forced.filter(function (x) { return !((x.c === p.b && x.t === p.a) || (x.c === p.a && x.t === p.b)); });
+          rerun(f, banned.concat([{ c: p.b, t: p.a }]));
+        } }, "Remove this pairing"));
+    }
+    var opts = candidatesFor(p.b, dNow, att.res.byes, banned, p.a);
+    var pickId = manualPick[key] && opts.some(function (q) { return q.id === manualPick[key]; }) ? manualPick[key] : (opts[0] && opts[0].id) || "";
+    manualPick[key] = pickId;
+    if (!opts.length) return h("div", { class: "row", style: "margin-top:6px" }, h("span", { class: "muted small", text: "None of the other players " + p.bName + " challenged can be offered (they are immune or on a bye)." }),
+      h("button", { class: "ghost", onclick: function () { reselectOpen[key] = false; render(); } }, "Cancel"));
+    return h("div", { class: "row", style: "margin-top:6px" },
+      h("label", { class: "field", for: "man-" + key }, "Pair " + p.bName + " with",
+        h("select", { id: "man-" + key, onchange: function (e) { manualPick[key] = e.target.value; } },
+          opts.map(function (q) {
+            var rr = recentPairs().get(pairKey(p.b, q.id)), tag = (playedInARow(p.b, q.id) ? " (played last round)" : rr ? " (repeat of round " + rr + ")" : "") + (partner[q.id] ? " (currently paired with " + partner[q.id] + ")" : "");
+            return h("option", { value: q.id, selected: q.id === pickId }, "#" + (indexOf(q.id) + 1) + "  " + q.name + tag);
+          }))),
+      h("button", { class: "ghost", disabled: busy, onclick: function () {
+        var t = manualPick[key];
+        var f = forced.filter(function (x) { return x.c !== p.b && x.t !== p.b && x.c !== t && x.t !== t; }).concat([{ c: p.b, t: t }]);
+        reselectOpen[key] = false;
+        rerun(f, banned);
+      } }, "Pair and run again"),
+      h("button", { class: "ghost", onclick: function () { reselectOpen[key] = false; render(); } }, "Cancel"));
   }
   function attemptView(att, saved, isLast) {
-    var res = att.res, ps = players(), taken = new Set();
-    res.pairs.forEach(function (p) { taken.add(p.a); taken.add(p.b); });
+    var res = att.res, ps = players(), dNow = derive(), partner = {}, banned = res.banned || [];
+    res.pairs.forEach(function (p) { partner[p.a] = p.bName; partner[p.b] = p.aName; });
     var kids = [];
     kids.push(res.pairs.length
-      ? h("ol", { class: "feed", style: "list-style:none;padding:0" }, res.pairs.map(function (p, i) { return pairLi(p, i, false); }))
+      ? h("ol", { class: "feed", style: "list-style:none;padding:0" }, res.pairs.map(function (p, i) { return pairLi(p, i, false, att.manual ? null : pairTools(att, p, i, dNow, partner, banned)); }))
       : h("p", { class: "muted", text: "No pairs in this set." }));
     if (res.unpaired.length) {
-      kids.push(h("h3", { text: "Challenged but not paired" }));
+      kids.push(h("h3", { text: "Sent a challenge but not paired" }));
       res.unpaired.forEach(function (u) {
         var key = att.n + ":" + u.id, uPos = indexOf(u.id);
-        var opts = ps.filter(function (q, j) { return j < uPos && !taken.has(q.id) && !att.res.byes.includes(q.id); });
+        var opts = candidatesFor(u.id, dNow, att.res.byes, banned, null);
         var pickId = manualPick[key] && opts.some(function (q) { return q.id === manualPick[key]; }) ? manualPick[key] : (opts[0] && opts[0].id) || "";
         manualPick[key] = pickId;
         kids.push(h("div", { class: "preview", style: "border-left:4px solid var(--warn)" },
@@ -1895,20 +2281,18 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
             h("label", { class: "field", for: "man-" + key }, "Pair " + u.name + " with",
               h("select", { id: "man-" + key, onchange: function (e) { manualPick[key] = e.target.value; } },
                 opts.map(function (q) {
-                  var rr = recentPairs().get(pairKey(u.id, q.id)), tag = playedInARow(u.id, q.id) ? " (played last round)" : rr ? " (repeat of round " + rr + ")" : "";
+                  var rr = recentPairs().get(pairKey(u.id, q.id)), tag = (playedInARow(u.id, q.id) ? " (played last round)" : rr ? " (repeat of round " + rr + ")" : "") + (partner[q.id] ? " (currently paired with " + partner[q.id] + ")" : "");
                   return h("option", { value: q.id, selected: q.id === pickId }, "#" + (indexOf(q.id) + 1) + "  " + q.name + tag);
                 }))),
             h("button", { class: "ghost", disabled: busy, onclick: function () {
-              var f = att.res.forced.concat([{ c: u.id, t: manualPick[key] }]);
-              attemptSeq++;
-              attempts.push({ n: attemptSeq, res: computePairings(derive(), f) });
-              render();
-            } }, "Pair and run again")) : h("span", { class: "muted", text: "Nobody above them is free to pair with." })));
+              var f = att.res.forced.filter(function (x) { return x.c !== u.id && x.t !== u.id && x.c !== manualPick[key] && x.t !== manualPick[key]; }).concat([{ c: u.id, t: manualPick[key] }]);
+              rerun(f, banned);
+            } }, "Pair and run again")) : h("span", { class: "muted", text: "None of the players they challenged can be offered (they are immune or on a bye)." })));
       });
     }
     if (res.byes.length) kids.push(h("p", { class: "small muted", text: "On a bye: " + res.byes.map(nameOfId).join(", ") + "." }));
     if (res.others.length) kids.push(h("p", { class: "small muted", text: "No challenge, not paired: " + res.others.map(nameOfId).join(", ") + "." }));
-    if (confirmKey === "savepair-" + att.n) kids.push(confirmBox("Replace the pairings already saved for round " + round() + " with attempt " + att.n + "? The other sets are discarded.", "Save this set", function () { savePairings(att); }));
+    if (confirmKey === "savepair-" + att.n) kids.push(confirmBox("Replace the pairings already saved for round " + round() + " with attempt " + att.n + "? The other sets are discarded. Any results and game links already recorded for this round will be lost.", "Save this set", function () { savePairings(att); }));
     else kids.push(h("div", { class: "row" }, h("button", { disabled: busy, onclick: function () { if (saved) ask("savepair-" + att.n); else savePairings(att); } }, "Save this set")));
     return h("details", { open: openAttempts.has(att.n) || (isLast && !openAttempts.has("closed-" + att.n)), ontoggle: function (e) {
         if (e.target.open) { openAttempts.add(att.n); openAttempts.delete("closed-" + att.n); } else { openAttempts.delete(att.n); openAttempts.add("closed-" + att.n); }
@@ -2034,7 +2418,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
                 h("button", { class: "ghost", onclick: function () { pendingImport = null; render(); } }, "Discard")))
       : null;
 
-    var synced = ladder && ladder.lastSync ? new Date(ladder.lastSync).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
+    var synced = ladder && ladder.lastSync ? new Date(ladder.lastSync).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
     var sd0 = sheetDraft || { url: SHEET.id ? "https://docs.google.com/spreadsheets/d/" + SHEET.id + "/edit" : "", tab: (sheetCfg && sheetCfg.ladderTab) || "LADDER" };
     put("sheet", h("div", { style: "display:flex;flex-direction:column;gap:10px" },
       h("h3", { text: "Player Info" }),
@@ -2138,16 +2522,19 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       kids.push(h("section", { class: "panel empty" }, h("h2", { text: "No ladder yet" }),
         h("p", { class: "muted", text: isAdmin ? "Sync from your Google Sheet below to start the ladder." : "The moderator hasn't loaded the ladder yet. Check back soon." })));
     } else {
-      if (profileId && indexOf(profileId) >= 0) kids.push(profileView(d));
-      else {
-      var tabDefs = [["ladder", "Issue Challenges"], ["me", "My Profile"], ["stats", "Podium Stats"], ["jump", "Biggest Jump"]];
+      {
+      var viewingProfile = !!(profileId && profileName(profileId));
+      var curSaved = pairingsDocs.find(function (x) { return x.round === round() && (x.pairs || []).length; });
+      var tabDefs = [curSaved ? ["pairings", "Current Pairings"] : ["ladder", "Issue Challenges"], ["me", "Player Profiles"], ["stats", "Podium Stats"], ["jump", "Biggest Jump"], ["rounds", "Past Rounds"]];
       if (isAdmin) tabDefs.push(["org", "Moderator Tools"]);
-      if (!tabDefs.some(function (t) { return t[0] === tab; })) tab = "ladder";
+      if (!tabDefs.some(function (t) { return t[0] === tab; })) tab = tabDefs[0][0];
       kids.push(whoBar());
       kids.push(h("div", { class: "tabs", role: "tablist" }, tabDefs.map(function (t) {
-        return h("button", { role: "tab", "aria-selected": String(tab === t[0]), onclick: function () { if (t[0] === "me" && indexOf(meId) >= 0) { tab = "ladder"; openProfile(meId); return; } tab = t[0]; render(); } }, t[1]);
+        return h("button", { role: "tab", "aria-selected": String(viewingProfile ? (t[0] === "me" && profileId === meId) : tab === t[0]), onclick: function () { if (profileId) { profileId = null; profileDraft = null; try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} } if (t[0] === "me" && indexOf(meId) >= 0) { tab = "ladder"; openProfile(meId); return; } tab = t[0]; render(); } }, t[1]);
       })));
-      if (tab === "me") kids.push(h("section", { class: "panel empty" }, h("h2", { text: "My Profile" }), h("p", { class: "muted", text: "Choose your name in Playing as, above, then select My Profile again." })));
+      if (viewingProfile) kids.push(profileSearch(), profileView(d));
+      else if (tab === "me") kids.push(profileSearch(), h("p", { class: "small muted", text: "Choose your name in Playing as to start on your own profile, or search for any player above." }));
+      else if (tab === "pairings") kids.push(currentPairingsView(curSaved));
       else if (tab === "ladder") {
         var mp = mePanel(d);
         if (mp) kids.push(mp);
@@ -2156,6 +2543,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
       }
       else if (tab === "stats") kids.push(statsView());
       else if (tab === "jump") kids.push(jumpView());
+      else if (tab === "rounds") kids.push(roundsView());
       else kids.push(organizer(d));
       }
     }
@@ -2258,6 +2646,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
   }
   var sheetCfg = null;
   profileId = profHash();
+  if (roundHash() != null) { tab = "rounds"; pastOpen.add(roundHash()); }
   async function boot() {
     await finishLichessLogin();
     render();
