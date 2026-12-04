@@ -1,11 +1,11 @@
 # Chess Ladder
 
 A static site (plain HTML, no build step) for running a chess ladder. Players rank the
-people they want to challenge, request byes and revoke immunity. Moderators read the ladder
-and past rounds from a Google Sheet, run pairings, record results and start the next round.
+people they want to challenge, request byes and revoke immunity. Moderators can import a starting
+ladder and past rounds from an uploaded Excel file, run pairings, record results and start the next round.
 
 It runs on GitHub Pages. Shared data (challenges, byes, pairings, results) lives in Firebase
-Firestore, and the Google Sheet is read with a Google API key.
+Firestore. No Google API key is needed.
 
 ## 1. Firebase (free Spark plan is enough)
 
@@ -30,15 +30,11 @@ this on the server. Create the first one by hand:
 After that, open the site, sign in with that Google account, and add other moderators under
 **Moderator tools > Moderators**. Only owners can add or remove moderators.
 
-## 3. Google Sheets access
+## 3. Starting workbook (optional)
 
-1. In https://console.cloud.google.com (select the same project), enable the **Google Sheets API**.
-2. APIs & Services > Credentials > Create credentials > API key.
-3. Restrict the key: Application restrictions > Websites > `https://YOUR-USERNAME.github.io/*`,
-   and API restrictions > Google Sheets API only. Put the key in `config.js` as `sheetsApiKey`.
-4. Share your ladder spreadsheet as **Anyone with the link can view**.
-5. In the site, under Moderator tools > Google Sheet, paste the sheet link and the ladder tab
-   name, then Save sheet. Pick any sheet here later without changing code.
+No Google account access or API key is needed. To bring in your existing ladder, download your
+spreadsheet from Google Sheets (File > Download > Microsoft Excel) and, on the site, choose the
+file under Moderator tools > Starting Workbook. Then use the import buttons there.
 
 Sheet layout the page expects:
 - Ladder tab: columns `Ranking`, `Username`, and optionally `Immunity` (Y marks immune).
@@ -47,7 +43,10 @@ Sheet layout the page expects:
 
 ## 4. Publish on GitHub
 
-1. Create a repository and upload `index.html`, `config.js` (and these other files if you like).
+1. Create a repository and upload every file in this folder except `README.md` and `firestore.rules` (those two are optional): the three pages `index.html`, `profile.html` and `moderator.html`, `style.css`, `config.js`, and the script files `shared.js`, `platform-site.js`, `ladder.js`, `pairings.js`, `stats.js`, `rounds.js`, `profiles.js`, `moderator.js` and `boot.js`.
+   - `index.html` is the main page (challenges, pairings, stats, past rounds).
+   - `profile.html#username` is a player's profile (for example `profile.html#avery`); the link works for any Lichess username.
+   - `moderator.html` holds the Moderator Tools, so players never download them.
 2. Settings > Pages > Deploy from a branch > `main` / root.
 3. Open `https://YOUR-USERNAME.github.io/REPO/`.
 
@@ -65,8 +64,7 @@ small "Moderator sign-in" link at the top.
 Keep these in mind:
 - Hiding the moderator section in the page is cosmetic. The real protection is `firestore.rules`,
   which Firebase checks on every read and write. Keep those rules published.
-- The Firebase config and Sheets API key in `config.js` are meant to be public. Restrict the API
-  key as described above.
+- The Firebase config in `config.js` is meant to be public.
 - With no login, nothing verifies who a player is. Anyone can pick another player's name and change
   that player's choices, byes or immunity. The rules only check the shape of the data. Moderators
   can see everything and "Start next round" clears all challenges and byes. If this becomes a
@@ -77,7 +75,7 @@ Keep these in mind:
 
 ## Updating an existing site
 
-Replace `index.html` and republish `firestore.rules` (Firestore > Rules). The rules now let everyone read `cards` (moderators still write them) and add a `profiles` collection (player availability and time control). `config.js` is unchanged, so keep your own.
+Replace all the page, script and style files listed in section 4 (the site is now split into three pages that share script files, so upload them all) and republish `firestore.rules` (Firestore > Rules). The rules now let everyone read `cards` (moderators still write them) and add a `profiles` collection (player availability and time control). `config.js` is unchanged, so keep your own.
 
 ## Lichess login and ratings
 
@@ -85,4 +83,4 @@ Players log in with Lichess (OAuth, no secret and no app registration needed) so
 
 Ladder names must match Lichess usernames. The page remembers the login in the browser, so players log in once per device. This identifies players in the page, but the Firestore rules are still trust-based: someone who bypasses the page could still write entries. Locking writes to verified players would need a small server (for example a Cloud Function) that checks the Lichess login and issues Firebase sign-in tokens.
 
-Usernames are checked against Lichess whenever a moderator adds a player, loads a ladder from a pasted list or file, or imports it from the sheet. If any name isn't a valid, open Lichess account, nothing is imported and the message lists which names failed. Names are saved with Lichess's own capitalisation.
+Usernames are checked against Lichess whenever a moderator adds a player, loads a ladder from a pasted list or file, or imports it from the workbook. If any name isn't a valid, open Lichess account, nothing is imported and the message lists which names failed. Names are saved with Lichess's own capitalisation.
