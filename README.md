@@ -77,10 +77,6 @@ Keep these in mind:
 
 Replace all the page, script and style files listed in section 4 (the site is now split into three pages that share script files, so upload them all) and republish `firestore.rules` (Firestore > Rules). The rules now let everyone read `cards` (moderators still write them) and add a `profiles` collection (player availability and time control). `config.js` is unchanged, so keep your own.
 
-### Moving to the renamed game fields (once)
-
-Each saved game now names its two players by colour: `blackId` and `whiteId` (the challenged player and the challenger), `blackName`, `whiteName`, `blackRank`, `whiteRank`, and for forfeits `blackEligible` and `whiteEligible`. Rounds saved before used `a`, `b`, `aName`, `bName`, `aRank`, `bRank`, `eligA` and `eligB`. They still read correctly. To convert them, sign in as a moderator on `moderator.html`, open Export/Restore, and press **Update Saved Data**. A backup file is offered for download first; the button then saves every old round with the new names and disappears. It is safe to press again. The security rules don't need to change for this step.
-
 ## Lichess login and ratings
 
 Players log in with Lichess (OAuth, no secret and no app registration needed) so the page knows which ladder player they are. The page asks for no permissions, only learns the username, and throws the token away. Moderators keep a dropdown to act as any player. Ratings shown next to names are Classical ratings from the public Lichess API, cached in the browser for six hours. A `?` means provisional or none.

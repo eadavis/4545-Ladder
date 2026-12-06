@@ -681,7 +681,7 @@ function exportAllToExcel() { downloadWorkbook(allDataSheets(), "4545-ladder-all
 function exportCurrentRoundToExcel() { downloadWorkbook(currentRoundSheets(), "4545-ladder-round-" + round() + "-" + todayStamp()); }
 
 /* The Full Backup file contents: the ladder record and every collection. This is the only file Restore reads. */
-var BACKUP_APP = "4545-ladder-backup", BACKUP_VERSION = 3;   /* version 1 backups (before the first renames) can no longer be restored; version 2 backups are converted when chosen */
+var BACKUP_APP = "4545-ladder-backup", BACKUP_VERSION = 3;   /* backups from before the saved data was renamed (versions 1 and 2) can no longer be restored */
 
 function fullBackupData() {
   var copies = function (a) { return a.map(function (x) { return Object.assign({}, x); }); };
@@ -696,12 +696,6 @@ function downloadFullBackup() {
 /* The collections a backup contains and Restore replaces. */
 var RESTORED_COLLECTIONS = ["pairings", "challenges", "byesAndRevocations", "inactivity", "cards", "profiles"];
 
-/* A version 2 backup, with its rounds converted to today's game field names. */
-function upgradeBackup(b) {
-  if (!b || typeof b !== "object" || !Array.isArray(b.pairings)) return b;
-  return Object.assign({}, b, { pairings: b.pairings.map(upgradeRound) });
-}
-
 /* Reads a chosen backup file and, if it is a valid ladder backup of a version this page understands, keeps it in backupToRestore
    for the moderator to confirm. Otherwise sets restoreMessage. */
 function chooseBackupFile(file) {
@@ -710,11 +704,11 @@ function chooseBackupFile(file) {
   var rd = new FileReader();
   rd.onload = function () {
     try {
-      var b = upgradeBackup(JSON.parse(String(rd.result)));
+      var b = JSON.parse(String(rd.result));
       if (!b || typeof b !== "object" || !b.ladder || typeof b.ladder !== "object" || !Array.isArray(b.pairings)) throw new Error("bad");
       if (b.app != null && b.app !== BACKUP_APP) throw new Error("bad");
       RESTORED_COLLECTIONS.forEach(function (c) { if (b[c] != null && !Array.isArray(b[c])) throw new Error("bad"); });
-      if (Number(b.version) < 2) { restoreMessage = "This backup was made before the saved data was renamed, so it can't be restored here."; render(); return; }
+      if (Number(b.version) < 3) { restoreMessage = "This backup was made before the saved data was renamed, so it can't be restored here."; render(); return; }
       if (Number(b.version) > BACKUP_VERSION) { restoreMessage = "This backup was made by a newer version of the page, so it can't be restored here."; render(); return; }
       backupToRestore = b;
     } catch (e) { restoreMessage = "That file isn't a ladder backup. Choose a file made with Full Backup (JSON)."; }
@@ -762,28 +756,6 @@ function restoreFromBackup() {
   }, "Backup restored.");
 }
 
-/* Saves every round that is still in the older format under today's game field names. Safe to run twice. */
-function updateSavedData() {
-  var ids = Object.keys(staleRounds); if (!ids.length) return;
-  act(async function () {
-    await saveDownload("4545-ladder-safety-copy-" + todayStamp() + ".json", JSON.stringify(fullBackupData(), null, 2), "Safety copy of the current data saved.");
-    for (var i = 0; i < ids.length; i++) { var row = Object.assign({}, staleRounds[ids[i]]); delete row.id; await db.doc("pairings/" + ids[i]).set(row); }
-    confirmKey = null;
-  }, "Saved data updated (" + ids.length + (ids.length === 1 ? " round)." : " rounds)."));
-}
-
-/* The Update Saved Data part of the Export/Restore section; only shown while a round is saved in the older format. */
-function updateSavedDataBlock() {
-  var n = Object.keys(staleRounds).length;
-  if (!n) return null;
-  return h("div", { class: "stack-tight space-above" },
-    h("h3", { text: "Update Saved Data" }),
-    h("p", { class: "small muted", text: n + (n === 1 ? " saved round uses" : " saved rounds use") + " names for the two players in each game (a and b) from an earlier version of this page. The page reads them correctly as they are, and this saves them with the current names (Black and White). A backup of the current data is prepared for download first. It is safe to run again." }),
-    confirmKey === "updatedata"
-      ? confirmBox("Update " + n + (n === 1 ? " saved round" : " saved rounds") + " now?", "Update now", updateSavedData)
-      : h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: function () { ask("updatedata"); } }, "Update Saved Data")));
-}
-
 /* The Restore From Backup part of the Export/Restore section. */
 function restoreBlock() {
   return h("div", { class: "stack-tight space-above" },
@@ -808,8 +780,7 @@ function exportBlock() {
       h("button", { class: "ghost", onclick: exportCurrentRoundToExcel }, "Export Current Round (Excel)"),
       h("button", { class: "ghost", onclick: downloadFullBackup }, "Full Backup (JSON, used to restore)")) : null,
     downloads ? h("p", { class: "small muted", text: "Current Round includes this round's ladder list, games, challenges and byes." }) : null,
-    restoreBlock(),
-    updateSavedDataBlock());
+    restoreBlock());
 }
 
 /* ---------- spreadsheet parsing ---------- */

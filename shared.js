@@ -657,35 +657,10 @@ appEl.addEventListener("focusin", function (e) { if (/^(INPUT|TEXTAREA)$/.test(e
 appEl.addEventListener("focusout", function () { userIsTyping = false; if (redrawPending) setTimeout(render, 0); });
 
 /* ---------- connect ---------- */
-/* ---------- older saved data ---------- */
-/* Rounds saved before the sides were renamed use the names a, b, aName, bName, aRank, bRank, eligA and eligB for each game. upgradeRound returns
-   the round with today's names (blackId, whiteId, blackName, whiteName, blackRank, whiteRank, blackEligible, whiteEligible), or the very same
-   object when there is nothing to change. "Update Saved Data" in Moderator Tools saves the converted rounds (staleRounds lists them). Once it
-   has been run everywhere, this whole section can be deleted. */
-var OLDER_GAME_FIELDS = { a: "blackId", b: "whiteId", aName: "blackName", bName: "whiteName", aRank: "blackRank", bRank: "whiteRank", eligA: "blackEligible", eligB: "whiteEligible" };
-var staleRounds = {};   /* { round document id: the converted round } for every round still saved with the older game field names */
-
-function upgradeRound(doc) {
-  var olds = Object.keys(OLDER_GAME_FIELDS);
-  if (!(doc.pairs || []).some(function (g) { return olds.some(function (k) { return k in g; }); })) return doc;
-  return Object.assign({}, doc, { pairs: doc.pairs.map(function (g) {
-    var out = Object.assign({}, g);
-    olds.forEach(function (k) { if (k in out) { if (!(OLDER_GAME_FIELDS[k] in out)) out[OLDER_GAME_FIELDS[k]] = out[k]; delete out[k]; } });
-    return out;
-  }) });
-}
-
 /* Watches one database collection: each change replaces the matching list through assign(rows), then redraws. */
 function subscribeToCollection(col, assign) {
   return db.collection(col).onSnapshot(function (snap) {
-    if (col === "pairings") staleRounds = {};
-    assign(snap.docs.map(function (s) {
-      var row = Object.assign({ id: s.id }, s.data());
-      if (col !== "pairings") return row;
-      var up = upgradeRound(row);
-      if (up !== row) staleRounds[row.id] = up;
-      return up;
-    }));
+    assign(snap.docs.map(function (s) { return Object.assign({ id: s.id }, s.data()); }));
     render();
   }, function (e) { loadError = e; render(); });
 }
