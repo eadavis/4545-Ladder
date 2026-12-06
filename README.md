@@ -20,10 +20,10 @@ Firestore. No Google API key is needed.
 
 ## 2. Make yourself the owner
 
-Moderator tools only appear for emails listed in the `admins` collection, and the rules enforce
+Moderator tools only appear for emails listed in the `moderators` collection, and the rules enforce
 this on the server. Create the first one by hand:
 
-1. Firestore > Start collection > Collection ID `admins`.
+1. Firestore > Start collection > Collection ID `moderators`.
 2. Document ID: your Google email in lower case, for example `you@gmail.com`.
 3. Add a field `role` (string) with the value `owner`.
 
@@ -55,7 +55,7 @@ Sheet layout the page expects:
 | Person | Can do |
 | --- | --- |
 | Any visitor, no login | View the ladder, rank challenges, request a bye, revoke or restore their own immunity |
-| Moderator (Google sign-in, listed in `admins`) | Everything above, plus import the ladder, run pairings, record results and links, start rounds |
+| Moderator (Google sign-in, listed in `moderators`) | Everything above, plus import the ladder, run pairings, record results and links, start rounds |
 | Owner | Moderator powers, plus add and remove moderators |
 
 Players are signed in anonymously by the page, so they just open the link. Moderators use the
@@ -77,14 +77,9 @@ Keep these in mind:
 
 Replace all the page, script and style files listed in section 4 (the site is now split into three pages that share script files, so upload them all) and republish `firestore.rules` (Firestore > Rules). The rules now let everyone read `cards` (moderators still write them) and add a `profiles` collection (player availability and time control). `config.js` is unchanged, so keep your own.
 
-### Moving to the renamed saved data (once)
+### Moving to the renamed game fields (once)
 
-This version saves some fields and two collections under clearer names: the bye and immunity requests collection `moves` is now `byesAndRevocations`, the moderators list `admins` is now `moderators`, and fields such as a game's `board` and `kind` are now `pairingNumber` and `source`. Data saved before keeps working. To convert it:
-
-1. Republish `firestore.rules` first (Firestore > Rules). The new rules accept both the old and new names, and an email in either `admins` or `moderators` still counts as a moderator, so nobody is locked out.
-2. Upload the new site files.
-3. Sign in as an owner on `moderator.html`, open Export/Restore, and press **Update Saved Data**. A backup file is offered for download first. The button saves every old-format item under the new names, moves the old bye entries into `byesAndRevocations` and the moderators into `moderators`, and then disappears. It is safe to press again.
-4. Later, once it has been done, the old-name support and the `admins` and `moves` blocks in the rules can be deleted.
+Each saved game now names its two players by colour: `blackId` and `whiteId` (the challenged player and the challenger), `blackName`, `whiteName`, `blackRank`, `whiteRank`, and for forfeits `blackEligible` and `whiteEligible`. Rounds saved before used `a`, `b`, `aName`, `bName`, `aRank`, `bRank`, `eligA` and `eligB`. They still read correctly. To convert them, sign in as a moderator on `moderator.html`, open Export/Restore, and press **Update Saved Data**. A backup file is offered for download first; the button then saves every old round with the new names and disappears. It is safe to press again. The security rules don't need to change for this step.
 
 ## Lichess login and ratings
 

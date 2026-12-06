@@ -17,13 +17,13 @@ function gameDeadlinesWarning() {
 }
 
 /* A player's game among a round's saved games, or null if they have none. A new pairing made by the moderator replaces the original game.
-   Returns { game, white, opponentId, opponentName }. In a saved game, a is the challenged player (Black) and b is the challenger (White). */
+   Returns { game, white, opponentId, opponentName }. In a saved game, blackId is the challenged player and whiteId is the challenger. */
 function gameForPlayer(games, id) {
-  var mine = games.filter(function (x) { return x.a === id || x.b === id; });
+  var mine = games.filter(function (x) { return x.blackId === id || x.whiteId === id; });
   var g = mine.find(function (x) { return x.source === "repairing"; }) || mine[0];
   if (!g) return null;
-  var white = g.b === id;
-  return { game: g, white: white, opponentId: white ? g.a : g.b, opponentName: white ? g.aName : g.bName };
+  var white = g.whiteId === id;
+  return { game: g, white: white, opponentId: white ? g.blackId : g.whiteId, opponentName: white ? g.blackName : g.whiteName };
 }
 
 /* "You are playing COLOR against PLAYER." for the selected or logged-in player (or that they have a bye). */

@@ -94,7 +94,7 @@ function cancelByeRequest() {
   act(async function () {
     requireChallengesOpen();
     var id = challengeState().byeRequests.get(playingAsId);
-    if (id) await deleteByeOrRevocation(id);
+    if (id) await db.doc("byesAndRevocations/" + id).delete();
   }, "Bye request cancelled.");
 }
 
@@ -103,7 +103,7 @@ function restoreImmunity() {
   act(async function () {
     requireChallengesOpen();
     var mine = byesAndRevocations.filter(function (m) { return m.type === "revoke" && m.playerId === playingAsId; });
-    for (var i = 0; i < mine.length; i++) await deleteByeOrRevocation(mine[i].id);
+    for (var i = 0; i < mine.length; i++) await db.doc("byesAndRevocations/" + mine[i].id).delete();
   }, "Immunity restored.");
 }
 

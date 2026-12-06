@@ -3,7 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Players are signed in anonymously by the page (no login screen).
-    // Moderators sign in with Google and must be listed in /admins.
+    // Moderators sign in with Google and must be listed in /moderators.
     function signedIn() { return request.auth != null; }
     function hasEmail() {
       return request.auth != null
@@ -12,23 +12,12 @@ service cloud.firestore {
     }
     function myEmail() { return request.auth.token.email.lower(); }
     function moderatorDoc() { return /databases/$(database)/documents/moderators/$(myEmail()); }
-    function olderAdminDoc() { return /databases/$(database)/documents/admins/$(myEmail()); }
-    // A moderator is listed in /moderators. The older list /admins still counts until "Update Saved Data" has moved everyone,
-    // so nobody is locked out while the change is made.
-    function isAdmin() { return hasEmail() && (exists(moderatorDoc()) || exists(olderAdminDoc())); }
-    function isOwner() {
-      return isAdmin() && ((exists(moderatorDoc()) && get(moderatorDoc()).data.role == 'owner')
-                        || (exists(olderAdminDoc()) && get(olderAdminDoc()).data.role == 'owner'));
-    }
+    // A moderator is listed in /moderators.
+    function isAdmin() { return hasEmail() && exists(moderatorDoc()); }
+    function isOwner() { return isAdmin() && get(moderatorDoc()).data.role == 'owner'; }
 
     // Who may use the moderator tools. Only owners change this list.
     match /moderators/{email} {
-      allow get: if hasEmail() && email == myEmail();
-      allow list: if isAdmin();
-      allow write: if isOwner();
-    }
-    // The older name of the moderators list (read until Update Saved Data has moved it; delete this block afterwards).
-    match /admins/{email} {
       allow get: if hasEmail() && email == myEmail();
       allow list: if isAdmin();
       allow write: if isOwner();
@@ -52,10 +41,10 @@ service cloud.firestore {
       allow create: if signedIn()
                     && request.resource.data.uid == request.auth.uid
                     && request.resource.data.keys().hasOnly(['challengerId', 'challengerName', 'challengerRank',
-                         'targetId', 'targetName', 'targetRank', 'round', 'preference', 'status', 'pref', 'at', 'uid']);
+                         'targetId', 'targetName', 'targetRank', 'round', 'preference', 'at', 'uid']);
       allow update: if signedIn()
                     && request.resource.data.keys().hasOnly(['challengerId', 'challengerName', 'challengerRank',
-                         'targetId', 'targetName', 'targetRank', 'round', 'preference', 'status', 'pref', 'at', 'uid']);
+                         'targetId', 'targetName', 'targetRank', 'round', 'preference', 'at', 'uid']);
       allow delete: if signedIn();
     }
     // Player profiles (availability, preferred time control, start date, and the name of a withdrawn player who is in no game). Document id = player id.
@@ -65,28 +54,20 @@ service cloud.firestore {
     match /profiles/{id} {
       allow read: if true;
       allow create, update: if signedIn()
-                    && request.resource.data.keys().hasOnly(['availability', 'preferredTimeControl', 'startDate', 'timeControl', 'joined', 'name', 'updatedAt'])
+                    && request.resource.data.keys().hasOnly(['availability', 'preferredTimeControl', 'startDate', 'name', 'updatedAt'])
                     && (!('availability' in request.resource.data) || request.resource.data.availability.size() <= 200)
                     && (!('preferredTimeControl' in request.resource.data) || request.resource.data.preferredTimeControl.size() <= 200)
-                    && (!('timeControl' in request.resource.data) || request.resource.data.timeControl.size() <= 200)
                     && (!('name' in request.resource.data) || request.resource.data.name.size() <= 100);
       allow delete: if isAdmin();
     }
     match /byesAndRevocations/{id} {
       allow read: if true;
-      // A moderator may also create entries for other players (Update Saved Data copies the older entries here).
+      // A moderator may also create entries for other players (Restore From Backup writes them back).
       allow create: if isAdmin() || (signedIn()
                     && request.resource.data.uid == request.auth.uid
                     && request.resource.data.type in ['bye', 'revoke']
                     && request.resource.data.keys().hasOnly(['type', 'playerId', 'round', 'at', 'uid']));
       allow update: if isAdmin();
-      allow delete: if signedIn();
-    }
-    // The older name of byesAndRevocations: read, and deleted by players cancelling, until Update Saved Data has moved its documents
-    // (delete this block afterwards).
-    match /moves/{id} {
-      allow read: if true;
-      allow write: if isAdmin();
       allow delete: if signedIn();
     }
   }

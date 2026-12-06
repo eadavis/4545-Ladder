@@ -33,7 +33,7 @@ function summarizeRound(doc) {
   var rk = function (id, fb) { return start && start[id] != null ? start[id] : (fb || null); };
   var games = pairs.map(function (q, i) {
     var k = readResult(q.result);
-    return { n: q.pairingNumber || i + 1, whiteId: q.b, whiteName: q.bName, whiteRank: rk(q.b, q.bRank), blackId: q.a, blackName: q.aName, blackRank: rk(q.a, q.aRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
+    return { n: q.pairingNumber || i + 1, whiteId: q.whiteId, whiteName: q.whiteName, whiteRank: rk(q.whiteId, q.whiteRank), blackId: q.blackId, blackName: q.blackName, blackRank: rk(q.blackId, q.blackRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
   });
   var info = { round: roundNumber, doc: doc, games: games, start: start, after: after, imported: !!doc.source };
   info.whiteWins = games.filter(function (g) { return g.kind === "win"; }).length;

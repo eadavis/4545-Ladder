@@ -9,7 +9,6 @@
 var CFG = window.CHESS_LADDER_CONFIG || {};
 
 var auth = null, me = null, moderatorRows = [], isOwner = false, moderatorListUnsubs = [], moderatorEmailDraft = "";
-var currentModeratorRows = [], olderModeratorRows = [];   /* the moderators collection, and admins, the collection it used to be called */
 
 var realOwner = false, adminPick = null, lichessUser = null, ratings = {}, ratingsKey = "", ratingsBusy = false;
 
@@ -196,7 +195,7 @@ function addModerator() {
 }
 
 function removeModerator(em) {
-  act(async function () { await db.doc("moderators/" + em).delete(); await db.doc("admins/" + em).delete(); }, "Moderator removed.");
+  act(function () { return db.doc("moderators/" + em).delete(); }, "Moderator removed.");
 }
 
 var PLATFORM = {
@@ -271,18 +270,18 @@ async function startPage() {
   downloads = downloadShim();
   var timer = setTimeout(function () { if (!dataLoaded.ladder) { loadingIsSlow = true; render(); } }, 10000);
   db.doc("ladder/current").onSnapshot(function (s) {
-    ladder = s.exists ? readLadderRecord(s.data()) : null;
+    ladder = s.exists ? s.data() : null;
     if (!s.metadata.fromCache || s.exists) { dataLoaded.ladder = true; clearTimeout(timer); }
     render();
   }, function (e) { loadError = e; clearTimeout(timer); render(); });
   subscribeToCollection("challenges", function (rows) { challenges = rows; });
-  watchByesAndRevocations();
+  subscribeToCollection("byesAndRevocations", function (rows) { byesAndRevocations = rows; });
   subscribeToCollection("pairings", function (rows) { pairingsDocs = rows; });
   subscribeToCollection("inactivity", function (rows) { inactivityDocs = rows; });
   subscribeToCollection("cards", function (rows) { cardDocs = rows; });
   subscribeToCollection("profiles", function (rows) { profileDocs = rows; });
   auth.onAuthStateChanged(async function (u) {
-    viewingAsModerator = false; isOwner = false; isModerator = false; realOwner = false; moderatorRows = []; currentModeratorRows = []; olderModeratorRows = []; staleStored.admins = {};
+    viewingAsModerator = false; isOwner = false; isModerator = false; realOwner = false; moderatorRows = [];
     moderatorListUnsubs.forEach(function (stop) { stop(); }); moderatorListUnsubs = [];
     if (!u) {
       me = null; canWrite = false; render();
@@ -295,21 +294,10 @@ async function startPage() {
     if (!u.isAnonymous && u.email) {
       try {
         var snap = await db.doc("moderators/" + u.email.toLowerCase()).get();
-        if (!snap.exists) snap = await db.doc("admins/" + u.email.toLowerCase()).get();   /* the older collection, until Update Saved Data has moved it */
         if (snap.exists) { isModerator = true; realOwner = snap.data().role === "owner"; viewingAsModerator = viewAs !== "player"; isOwner = realOwner && viewingAsModerator; }
       } catch (e) { warningNotice = "Couldn't verify your moderator access, so you may be seeing the player view. Reload the page to try again."; }
     }
-    if (isModerator) {
-      var mergeModerators = function () {
-        var have = {}; currentModeratorRows.forEach(function (r) { have[r.id] = 1; });
-        moderatorRows = currentModeratorRows.concat(olderModeratorRows.filter(function (r) { return !have[r.id]; }));
-        staleStored.admins = {};
-        if (realOwner) olderModeratorRows.forEach(function (r) { var row = Object.assign({}, r); staleStored.admins[r.id] = { collection: "moderators", id: r.id, row: row }; });
-        render();
-      };
-      moderatorListUnsubs.push(db.collection("moderators").onSnapshot(function (sn) { currentModeratorRows = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); mergeModerators(); }, function () {}));
-      moderatorListUnsubs.push(db.collection("admins").onSnapshot(function (sn) { olderModeratorRows = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); mergeModerators(); }, function () {}));
-    }
+    if (isModerator) moderatorListUnsubs.push(db.collection("moderators").onSnapshot(function (sn) { moderatorRows = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); render(); }, function () {}));
     render();
   });
 }

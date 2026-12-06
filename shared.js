@@ -141,11 +141,11 @@ function earnedImmunity() {
     set = new Set();
     var ps = players();
     (prev.pairs || []).forEach(function (g) {
-      var mi = indexOf(g.a);
+      var mi = indexOf(g.blackId);
       if (mi < 1) return;
       for (var ti = mi - 1; ti >= 0; ti--) {
-        if (mi - ti > challengeReach() && !isNewPlayer(g.a)) break;
-        if (!playedLastRoundTogether(g.a, ps[ti].id)) { set.add(g.a); break; }
+        if (mi - ti > challengeReach() && !isNewPlayer(g.blackId)) break;
+        if (!playedLastRoundTogether(g.blackId, ps[ti].id)) { set.add(g.blackId); break; }
       }
     });
   }
@@ -220,7 +220,7 @@ function challengeCutoffTime() { return ladder && ladder.cutoff ? ladder.cutoff 
 function lastOpponentById() {
   var m = {}, r = round();
   pairingsDocs.filter(function (x) { return x.round < r; }).sort(function (a, b) { return a.round - b.round; })
-    .forEach(function (doc) { (doc.pairs || []).forEach(function (p) { m[p.a] = p.b; m[p.b] = p.a; }); });
+    .forEach(function (doc) { (doc.pairs || []).forEach(function (p) { m[p.blackId] = p.whiteId; m[p.whiteId] = p.blackId; }); });
   return m;
 }
 
@@ -331,7 +331,7 @@ function actIdx() {
   var byRound = {}, played = {}, chal = {};
   pairingsDocs.forEach(function (doc) {
     var pl = new Set(), ch = new Set();
-    (doc.pairs || []).forEach(function (g) { pl.add(g.a); pl.add(g.b); ch.add(g.b); });
+    (doc.pairs || []).forEach(function (g) { pl.add(g.blackId); pl.add(g.whiteId); ch.add(g.whiteId); });
     (doc.challengers || []).forEach(function (id) { ch.add(id); });
     byRound[doc.round] = doc; played[doc.round] = pl; chal[doc.round] = ch;
   });
@@ -521,7 +521,7 @@ function knownNames() {
   pairingsDocs.forEach(function (doc) { Object.keys(doc.start || {}).forEach(function (id) { if (doc.start[id] != null) names[id] = id; }); });
   cardDocs.forEach(function (k) { if (k.name && k.playerId && !seenCard[k.playerId]) { seenCard[k.playerId] = 1; names[k.playerId] = k.name; } });
   pairingsDocs.forEach(function (doc) {
-    (doc.pairs || []).forEach(function (g) { if (g.a && g.aName) names[g.a] = g.aName; if (g.b && g.bName) names[g.b] = g.bName; });
+    (doc.pairs || []).forEach(function (g) { if (g.blackId && g.blackName) names[g.blackId] = g.blackName; if (g.whiteId && g.whiteName) names[g.whiteId] = g.whiteName; });
   });
   /* A profile can carry the name of a player who is not in any game or on the ladder (a withdrawn player from the starting workbook). */
   profileDocs.forEach(function (p) { if (p.name && (!names[p.id] || names[p.id] === p.id)) names[p.id] = p.name; });
@@ -656,93 +656,36 @@ appEl.addEventListener("focusin", function (e) { if (/^(INPUT|TEXTAREA)$/.test(e
 
 appEl.addEventListener("focusout", function () { userIsTyping = false; if (redrawPending) setTimeout(render, 0); });
 
-/* ---------- older saved data ---------- */
-/* Earlier versions of the page saved some fields and two collections under other names. The page reads everything through upgradeStoredRow, which
-   returns a row with today's names (or the very same row when there is nothing to change), so old data still works. "Update Saved Data" in Moderator
-   Tools saves the converted rows (staleStored lists them). Once it has been run everywhere, this whole section, the old collections
-   (moves, admins) and the old names in the database rules can be deleted. */
-var OLDER_FIELD_NAMES = {
-  ladder: { maxJump: "challengeReach", lastSync: "lastImportedAt" },
-  challenges: { pref: "preference", status: null },
-  profiles: { joined: "startDate", timeControl: "preferredTimeControl" }
-};
-var staleStored = {};   /* { collection read from: { id: { collection, id, row } } } rows that were read in an older format or from an older collection */
-var olderByeRows = [], currentByeRows = [];
-
-/* A copy of the object with old field names changed to new ones (a null new name drops the field), or the same object if it has none of them. */
-function renamedFields(o, renames) {
-  var out = null;
-  Object.keys(renames).forEach(function (oldName) {
-    if (!(oldName in o)) return;
-    out = out || Object.assign({}, o);
-    if (renames[oldName] && !(renames[oldName] in out)) out[renames[oldName]] = out[oldName];
-    delete out[oldName];
-  });
-  return out || o;
-}
-
-/* One saved row (or the ladder record) with today's field names. collection is where it belongs now: "ladder", "pairings", "challenges", "profiles", ... */
-function upgradeStoredRow(collection, row) {
-  var out = OLDER_FIELD_NAMES[collection] ? renamedFields(row, OLDER_FIELD_NAMES[collection]) : row;
-  if (collection === "ladder") {
-    if (out.source === "sheet") out = Object.assign({}, out, { source: "workbook" });
-    if ((out.players || []).some(function (p) { return "immune" in p; })) out = Object.assign({}, out, { players: out.players.map(function (p) { return renamedFields(p, { immune: "earnedImmune" }); }) });
-  } else if (collection === "pastRounds" || collection === "pairings") {
-    var typed = out.manual === true, wasPast = out.imported === true;
-    out = renamedFields(out, { sheetTab: "sourceTab", imported: null, manual: null });
-    if (wasPast && !out.source) out = Object.assign({}, out, { source: typed ? "typed" : "workbook" });
-    if ((out.pairs || []).some(function (g) { return "board" in g || "kind" in g; })) {
-      out = Object.assign({}, out, { pairs: out.pairs.map(function (g) {
-        if (!("board" in g) && !("kind" in g)) return g;
-        var n = renamedFields(g, { board: "pairingNumber", kind: null });
-        var src = g.kind === "imported" ? (typed ? "typed" : "workbook") : g.kind === "repair" ? "repairing" : g.kind;
-        if (src && !n.source) n.source = src;
-        return n;
-      }) });
-    }
-  }
-  return out;
-}
-
-/* Reads one stored row: converts it and remembers it in staleStored when it needs saving in the new format. readFrom is the collection it was
-   read from (different from collection for rows in an older collection). */
-function readStoredRow(collection, readFrom, id, data) {
-  var base = Object.assign({ id: id }, data), row = upgradeStoredRow(collection, base);
-  if (row !== base || readFrom !== collection) (staleStored[readFrom] = staleStored[readFrom] || {})[id] = { collection: collection, id: id, row: row };
-  return row;
-}
-
-/* The saved ladder record (no id inside it), converted. */
-function readLadderRecord(data) {
-  var row = upgradeStoredRow("ladder", data);
-  staleStored.ladder = row !== data ? { current: { collection: "ladder", id: "current", row: row } } : {};
-  return row;
-}
-
-/* The bye requests and immunity revocations come from the collection byesAndRevocations and, until Update Saved Data has been run, the older collection moves. */
-function watchByesAndRevocations() {
-  var merge = function () {
-    var have = {}; currentByeRows.forEach(function (r) { have[r.id] = 1; });
-    byesAndRevocations = currentByeRows.concat(olderByeRows.filter(function (r) { return !have[r.id]; }));
-  };
-  subscribeToCollection("byesAndRevocations", function (rows) { currentByeRows = rows; merge(); });
-  subscribeToCollection("moves", function (rows) { olderByeRows = rows; merge(); }, "byesAndRevocations");
-}
-
-/* Deletes one bye request or revocation from wherever it is saved (the current collection or the older one). */
-async function deleteByeOrRevocation(id) {
-  await db.doc("byesAndRevocations/" + id).delete();
-  if (staleStored.moves && staleStored.moves[id]) await db.doc("moves/" + id).delete();
-}
-
 /* ---------- connect ---------- */
-/* Watches one database collection: each change replaces the matching list through assign(rows), then redraws.
-   readAs is given for an older collection: its rows are read as belonging to the collection readAs, and errors reading it (it may be gone) are ignored. */
-function subscribeToCollection(col, assign, readAs) {
-  var into = readAs || col;
+/* ---------- older saved data ---------- */
+/* Rounds saved before the sides were renamed use the names a, b, aName, bName, aRank, bRank, eligA and eligB for each game. upgradeRound returns
+   the round with today's names (blackId, whiteId, blackName, whiteName, blackRank, whiteRank, blackEligible, whiteEligible), or the very same
+   object when there is nothing to change. "Update Saved Data" in Moderator Tools saves the converted rounds (staleRounds lists them). Once it
+   has been run everywhere, this whole section can be deleted. */
+var OLDER_GAME_FIELDS = { a: "blackId", b: "whiteId", aName: "blackName", bName: "whiteName", aRank: "blackRank", bRank: "whiteRank", eligA: "blackEligible", eligB: "whiteEligible" };
+var staleRounds = {};   /* { round document id: the converted round } for every round still saved with the older game field names */
+
+function upgradeRound(doc) {
+  var olds = Object.keys(OLDER_GAME_FIELDS);
+  if (!(doc.pairs || []).some(function (g) { return olds.some(function (k) { return k in g; }); })) return doc;
+  return Object.assign({}, doc, { pairs: doc.pairs.map(function (g) {
+    var out = Object.assign({}, g);
+    olds.forEach(function (k) { if (k in out) { if (!(OLDER_GAME_FIELDS[k] in out)) out[OLDER_GAME_FIELDS[k]] = out[k]; delete out[k]; } });
+    return out;
+  }) });
+}
+
+/* Watches one database collection: each change replaces the matching list through assign(rows), then redraws. */
+function subscribeToCollection(col, assign) {
   return db.collection(col).onSnapshot(function (snap) {
-    staleStored[col] = {};
-    assign(snap.docs.map(function (s) { return readStoredRow(into, col, s.id, s.data()); }));
+    if (col === "pairings") staleRounds = {};
+    assign(snap.docs.map(function (s) {
+      var row = Object.assign({ id: s.id }, s.data());
+      if (col !== "pairings") return row;
+      var up = upgradeRound(row);
+      if (up !== row) staleRounds[row.id] = up;
+      return up;
+    }));
     render();
-  }, function (e) { if (!readAs) loadError = e; render(); });
+  }, function (e) { loadError = e; render(); });
 }

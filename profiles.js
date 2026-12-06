@@ -62,13 +62,13 @@ function gamesOfPlayer(id) {
   var out = [];
   pairingsDocs.slice().sort(function (a, b) { return a.round - b.round; }).forEach(function (doc) {
     (doc.pairs || []).forEach(function (g) {
-      if (g.a !== id && g.b !== id) return;
-      var white = g.b === id, k = readResult(g.result), res = null;
+      if (g.blackId !== id && g.whiteId !== id) return;
+      var white = g.whiteId === id, k = readResult(g.result), res = null;
       if (k.kind === "win") res = white ? "W" : "L";
       else if (k.kind === "loss") res = white ? "L" : "W";
       else if (k.kind === "draw") res = "D";
       else if (k.kind === "noFault") res = "N";
-      out.push({ round: doc.round, white: white, opp: white ? g.a : g.b, oppName: white ? g.aName : g.bName, res: res, forfeit: k.forfeit, link: g.link || "" });
+      out.push({ round: doc.round, white: white, opp: white ? g.blackId : g.whiteId, oppName: white ? g.blackName : g.whiteName, res: res, forfeit: k.forfeit, link: g.link || "" });
     });
   });
   return out;
