@@ -4,7 +4,7 @@
 /* ---------- past rounds ---------- */
 /* The first round saved here with all its details (not imported). Stats that need those details count from this round on. Falls back to the current round when there is none. */
 function firstFullyRecordedRound() {
-  var n = pairingsDocs.filter(function (x) { return !x.imported && (x.pairs || []).length; }).map(function (x) { return x.round; });
+  var n = pairingsDocs.filter(function (x) { return !x.source && (x.pairs || []).length; }).map(function (x) { return x.round; });
   return n.length ? Math.min.apply(null, n) : round();
 }
 
@@ -33,9 +33,9 @@ function summarizeRound(doc) {
   var rk = function (id, fb) { return start && start[id] != null ? start[id] : (fb || null); };
   var games = pairs.map(function (q, i) {
     var k = readResult(q.result);
-    return { n: q.board || i + 1, whiteId: q.b, whiteName: q.bName, whiteRank: rk(q.b, q.bRank), blackId: q.a, blackName: q.aName, blackRank: rk(q.a, q.aRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
+    return { n: q.pairingNumber || i + 1, whiteId: q.b, whiteName: q.bName, whiteRank: rk(q.b, q.bRank), blackId: q.a, blackName: q.aName, blackRank: rk(q.a, q.aRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
   });
-  var info = { round: roundNumber, doc: doc, games: games, start: start, after: after, imported: !!doc.imported };
+  var info = { round: roundNumber, doc: doc, games: games, start: start, after: after, imported: !!doc.source };
   info.whiteWins = games.filter(function (g) { return g.kind === "win"; }).length;
   info.blackWins = games.filter(function (g) { return g.kind === "loss"; }).length;
   info.draws = games.filter(function (g) { return g.kind === "draw"; }).length;
@@ -58,8 +58,8 @@ function summarizeRound(doc) {
   info.joined = start && prev ? Object.keys(start).filter(function (id) { return prev[id] == null; }) : null;
   info.left = start && prev ? Object.keys(prev).filter(function (id) { return start[id] == null; }) : null;
   info.playerCount = start ? Object.keys(start).length : null;
-  info.byes = doc.imported ? null : (doc.byes || []);
-  var chs = doc.imported ? null : (roundNumber === round() ? Array.from(currentChallengers(challengeState())) : (doc.challengers || null));
+  info.byes = doc.source ? null : (doc.byes || []);
+  var chs = doc.source ? null : (roundNumber === round() ? Array.from(currentChallengers(challengeState())) : (doc.challengers || null));
   info.challengers = chs;
   return info;
 }

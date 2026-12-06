@@ -1,4 +1,4 @@
-/* platform-site.js - What is different on the GitHub site: Firebase for the data, Google sign-in for moderators (the admins list in Firestore),
+/* platform-site.js - What is different on the GitHub site: Firebase for the data, Google sign-in for moderators (the moderators list in Firestore),
 
    Lichess login so players prove who they are, Lichess checks of usernames and Classical ratings. Shared code reaches this file only through PLATFORM. */
 
@@ -8,7 +8,8 @@
 
 var CFG = window.CHESS_LADDER_CONFIG || {};
 
-var auth = null, me = null, admins = [], isOwner = false, adminUnsub = null, adminDraft = "";
+var auth = null, me = null, moderatorRows = [], isOwner = false, moderatorListUnsubs = [], moderatorEmailDraft = "";
+var currentModeratorRows = [], olderModeratorRows = [];   /* the moderators collection, and admins, the collection it used to be called */
 
 var realOwner = false, adminPick = null, lichessUser = null, ratings = {}, ratingsKey = "", ratingsBusy = false;
 
@@ -175,27 +176,27 @@ function downloadShim() {
 }
 
 function moderatorsPanel() {
-  var rows = admins.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; }).map(function (a) {
+  var rows = moderatorRows.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; }).map(function (a) {
     return h("li", {}, h("div", { class: "matchup" }, h("b", { text: a.id }), h("div", { class: "meta", text: a.role === "owner" ? "Owner" : "Moderator" })),
-      (isOwner && a.id !== myEmail()) ? h("button", { class: "link", disabled: busy, onclick: function () { removeAdmin(a.id); } }, "Remove") : null);
+      (isOwner && a.id !== myEmail()) ? h("button", { class: "link", disabled: busy, onclick: function () { removeModerator(a.id); } }, "Remove") : null);
   });
   return h("div", { class: "stack" },
     h("p", { class: "small muted", text: "Moderators see these tools and can change the ladder. Add the Google email address they sign in with." }),
     rows.length ? h("ul", { class: "feed" }, rows) : null,
     isOwner
-      ? [h("label", { class: "field", for: "adm-email" }, "Moderator's Google email", h("input", { id: "adm-email", type: "email", style: "width:100%", value: adminDraft, placeholder: "name@example.com", oninput: function (e) { adminDraft = e.target.value; } })),
-         h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: addAdmin }, "Add moderator"))]
+      ? [h("label", { class: "field", for: "adm-email" }, "Moderator's Google email", h("input", { id: "adm-email", type: "email", style: "width:100%", value: moderatorEmailDraft, placeholder: "name@example.com", oninput: function (e) { moderatorEmailDraft = e.target.value; } })),
+         h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: addModerator }, "Add moderator"))]
       : h("p", { class: "small muted", text: "Only an owner can add or remove moderators." }));
 }
 
-function addAdmin() {
-  var em = adminDraft.trim().toLowerCase();
+function addModerator() {
+  var em = moderatorEmailDraft.trim().toLowerCase();
   if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(em)) { toast("Enter a valid email address.", true); return; }
-  act(async function () { await db.doc("admins/" + em).set({ role: "moderator", addedBy: myEmail(), at: Date.now() }); adminDraft = ""; }, "Moderator added.");
+  act(async function () { await db.doc("moderators/" + em).set({ role: "moderator", addedBy: myEmail(), at: Date.now() }); moderatorEmailDraft = ""; }, "Moderator added.");
 }
 
-function removeAdmin(em) {
-  act(function () { return db.doc("admins/" + em).delete(); }, "Moderator removed.");
+function removeModerator(em) {
+  act(async function () { await db.doc("moderators/" + em).delete(); await db.doc("admins/" + em).delete(); }, "Moderator removed.");
 }
 
 var PLATFORM = {
@@ -270,19 +271,19 @@ async function startPage() {
   downloads = downloadShim();
   var timer = setTimeout(function () { if (!dataLoaded.ladder) { loadingIsSlow = true; render(); } }, 10000);
   db.doc("ladder/current").onSnapshot(function (s) {
-    ladder = s.exists ? s.data() : null;
+    ladder = s.exists ? readLadderRecord(s.data()) : null;
     if (!s.metadata.fromCache || s.exists) { dataLoaded.ladder = true; clearTimeout(timer); }
     render();
   }, function (e) { loadError = e; clearTimeout(timer); render(); });
   subscribeToCollection("challenges", function (rows) { challenges = rows; });
-  subscribeToCollection("moves", function (rows) { moves = rows; });
+  watchByesAndRevocations();
   subscribeToCollection("pairings", function (rows) { pairingsDocs = rows; });
   subscribeToCollection("inactivity", function (rows) { inactivityDocs = rows; });
   subscribeToCollection("cards", function (rows) { cardDocs = rows; });
   subscribeToCollection("profiles", function (rows) { profileDocs = rows; });
   auth.onAuthStateChanged(async function (u) {
-    viewingAsModerator = false; isOwner = false; isModerator = false; realOwner = false; admins = [];
-    if (adminUnsub) { adminUnsub(); adminUnsub = null; }
+    viewingAsModerator = false; isOwner = false; isModerator = false; realOwner = false; moderatorRows = []; currentModeratorRows = []; olderModeratorRows = []; staleStored.admins = {};
+    moderatorListUnsubs.forEach(function (stop) { stop(); }); moderatorListUnsubs = [];
     if (!u) {
       me = null; canWrite = false; render();
       auth.signInAnonymously().catch(function (e) {
@@ -293,11 +294,22 @@ async function startPage() {
     me = u; canWrite = true;
     if (!u.isAnonymous && u.email) {
       try {
-        var snap = await db.doc("admins/" + u.email.toLowerCase()).get();
+        var snap = await db.doc("moderators/" + u.email.toLowerCase()).get();
+        if (!snap.exists) snap = await db.doc("admins/" + u.email.toLowerCase()).get();   /* the older collection, until Update Saved Data has moved it */
         if (snap.exists) { isModerator = true; realOwner = snap.data().role === "owner"; viewingAsModerator = viewAs !== "player"; isOwner = realOwner && viewingAsModerator; }
       } catch (e) { warningNotice = "Couldn't verify your moderator access, so you may be seeing the player view. Reload the page to try again."; }
     }
-    if (isModerator) adminUnsub = db.collection("admins").onSnapshot(function (sn) { admins = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); render(); }, function () {});
+    if (isModerator) {
+      var mergeModerators = function () {
+        var have = {}; currentModeratorRows.forEach(function (r) { have[r.id] = 1; });
+        moderatorRows = currentModeratorRows.concat(olderModeratorRows.filter(function (r) { return !have[r.id]; }));
+        staleStored.admins = {};
+        if (realOwner) olderModeratorRows.forEach(function (r) { var row = Object.assign({}, r); staleStored.admins[r.id] = { collection: "moderators", id: r.id, row: row }; });
+        render();
+      };
+      moderatorListUnsubs.push(db.collection("moderators").onSnapshot(function (sn) { currentModeratorRows = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); mergeModerators(); }, function () {}));
+      moderatorListUnsubs.push(db.collection("admins").onSnapshot(function (sn) { olderModeratorRows = sn.docs.map(function (x) { return Object.assign({ id: x.id }, x.data()); }); mergeModerators(); }, function () {}));
+    }
     render();
   });
 }

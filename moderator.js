@@ -36,9 +36,9 @@ function nextRoundCutoffField() {
 /* Saves the challenge reach (how many spots up a player may challenge). */
 function saveChallengeReach() {
   var s = reachDraft || {};
-  var mj = Math.max(1, Math.floor(Number(s.maxJump)));
+  var mj = Math.max(1, Math.floor(Number(s.challengeReach)));
   if (!isFinite(mj)) { toast("Enter a whole number.", true); return; }
-  act(function () { return db.doc("ladder/current").update({ maxJump: mj }); }, "Rules saved.");
+  act(function () { return db.doc("ladder/current").update({ challengeReach: mj }); }, "Rules saved.");
   reachDraft = null;
 }
 
@@ -99,7 +99,7 @@ function resultNeedsGameLink(res) { var k = readResult(res); return !k.forfeit &
 function gamesMissingInfo(sv) {
   var out = [];
   ((sv && sv.pairs) || []).forEach(function (g, i) {
-    var lab = "Pairing " + (g.board || i + 1) + " (" + g.bName + " vs " + g.aName + ")";
+    var lab = "Pairing " + (g.pairingNumber || i + 1) + " (" + g.bName + " vs " + g.aName + ")";
     if (!readResult(g.result).kind) out.push(lab + " has no result");
     else if (resultNeedsGameLink(g.result) && !/^https:\/\//i.test(g.link || "")) out.push(lab + " needs a game link");
   });
@@ -146,7 +146,7 @@ function computePairings(challengeData, forcedPairs, bannedPairs) {
   forcedPairs = forcedPairs || []; bannedPairs = bannedPairs || [];
   var bannedKeys = new Set(bannedPairs.map(function (f) { return pairingKey(f.challengerId, f.targetId); }));
   var isBanned = function (x, y) { return bannedKeys.has(pairingKey(x, y)); };
-  var ps = players(), jumpLimit = maxJump(), recentRounds = recentPairingRounds();
+  var ps = players(), jumpLimit = challengeReach(), recentRounds = recentPairingRounds();
   var lastOpponent = lastOpponentById();
   /* the same test as playedLastRoundTogether, using the map built once above */
   var blockedPair = function (x, y) { return lastOpponent[x] === y && lastOpponent[y] === x; };
@@ -156,14 +156,14 @@ function computePairings(challengeData, forcedPairs, bannedPairs) {
   var trueImmune = function (id) { return isImmune(ps[rankIndexById[id]], challengeData); };
   var isOnBye = function (id) { return challengeData.byeRequests.has(id); };
   var alreadyPaired = new Set(), pairs = [], unpaired = [];
-  var makePairing = function (challengerId, targetId, kind, choice) {
+  var makePairing = function (challengerId, targetId, source, choice) {
     return { a: targetId, b: challengerId, aName: ps[rankIndexById[targetId]].name, bName: ps[rankIndexById[challengerId]].name,
       aRank: rankIndexById[targetId] + 1, bRank: rankIndexById[challengerId] + 1,
-      kind: kind, choice: choice, repeatRound: recentRounds.get(pairingKey(challengerId, targetId)) || null };
+      source: source, choice: choice, repeatRound: recentRounds.get(pairingKey(challengerId, targetId)) || null };
   };
   var choicesByChallenger = new Map(), challengersByTarget = new Map();
   challengeData.challenges.slice().sort(function (x, y) {
-    return (x.pref != null ? x.pref : 1e9) - (y.pref != null ? y.pref : 1e9) || (x.at || 0) - (y.at || 0);
+    return (x.preference != null ? x.preference : 1e9) - (y.preference != null ? y.preference : 1e9) || (x.at || 0) - (y.at || 0);
   }).forEach(function (c) {
     if (rankIndexById[c.challengerId] == null || rankIndexById[c.targetId] == null) return;
     if (!choicesByChallenger.has(c.challengerId)) choicesByChallenger.set(c.challengerId, []);
@@ -308,13 +308,13 @@ function readRoundTab(rows) {
     if (e && f && !isUrl(f) && !/[-–]/.test(e)) { result = e + "-" + f; link = isUrl(g) ? g : ""; }
     else link = isUrl(f) ? f : (isUrl(g) ? g : "");
     pairs.push({ a: playerIdFromUsername(b), b: playerIdFromUsername(w), aName: b, bName: w, aRank: ranks[playerIdFromUsername(b)] || null, bRank: ranks[playerIdFromUsername(w)] || null,
-      board: cellToText(row[ROUND_TAB.pairing]), result: normalizeResult(result) || result, link: link, kind: "imported" });
+      pairingNumber: cellToText(row[ROUND_TAB.pairing]), result: normalizeResult(result) || result, link: link, source: "workbook" });
   }
   return pairs;
 }
 
 /* Imports every "Round N" tab of the starting workbook as a past round. The newest tab with games is treated as the current round.
-   Saved fields keep their old names (sheetTab, board, kind: "imported") so data saved earlier still reads correctly. */
+   Each saved round is marked source: "workbook" and each game source: "workbook". */
 function importPastRoundsFromWorkbook() {
   act(async function () {
     var seen = {}, tabs = [];
@@ -336,7 +336,7 @@ function importPastRoundsFromWorkbook() {
       if (!pr.pairs.length || pr.n >= current) continue;
       importProgress = "Saving round " + pr.n + "...";
       render();
-      await db.doc("pairings/round-" + pr.n).set({ round: pr.n, imported: true, importedAt: Date.now(), sheetTab: pr.title, pairs: pr.pairs, start: pr.start });
+      await db.doc("pairings/round-" + pr.n).set({ round: pr.n, source: "workbook", importedAt: Date.now(), sourceTab: pr.title, pairs: pr.pairs, start: pr.start });
       saved++;
     }
     if (ladder) await db.doc("ladder/current").update({ round: current });
@@ -370,12 +370,12 @@ function savePastRoundByHand() {
     else if (!res || !normalizeResult(res)) bad = "Line " + n + " needs a result such as 1-0, 0.5-0.5, 0-1, 1F-0F, 0F-1F or 0F-0F.";
     else if (!gameLink) bad = "Line " + n + " needs a game link starting with https://.";
     else pairs.push({ a: playerIdFromUsername(bl), b: playerIdFromUsername(w), aName: bl, bName: w, aRank: null, bRank: null,
-      board: String(pairs.length + 1), result: normalizeResult(res), link: gameLink, kind: "imported" });
+      pairingNumber: String(pairs.length + 1), result: normalizeResult(res), link: gameLink, source: "typed" });
   });
   if (bad) { toast(bad, true); return; }
   if (!pairs.length) { toast("Add at least one game, one per line.", true); return; }
   act(async function () {
-    await db.doc("pairings/round-" + n).set({ round: n, imported: true, manual: true, importedAt: Date.now(), pairs: pairs });
+    await db.doc("pairings/round-" + n).set({ round: n, source: "typed", importedAt: Date.now(), pairs: pairs });
     pastRoundDraft = { round: "", text: "" };
   }, "Round " + n + " saved with " + pairs.length + " games.");
 }
@@ -493,18 +493,17 @@ function settingsKeptOnImport() {
   return kept;
 }
 
-/* Imports the LADDER tab of the starting workbook as the live ladder (rank, username, immunity). The saved fields source: "sheet" and
-   lastSync keep their old names so data saved earlier still reads correctly. */
+/* Imports the LADDER tab of the starting workbook as the live ladder (rank, username, immunity). Saved with source: "workbook". */
 function importLadderFromWorkbook() {
   act(async function () {
     var parsed = playersFromRows(workbookRows(LADDER_TAB.name));
     await db.doc("ladder/current").set(Object.assign({
       players: parsed.players,
-      maxJump: ladder ? maxJump() : 5,
+      challengeReach: ladder ? challengeReach() : 5,
       round: ladder ? round() : 1,
       importedAt: (ladder && ladder.importedAt) || Date.now(),
-      source: "sheet",
-      lastSync: Date.now()
+      source: "workbook",
+      lastImportedAt: Date.now()
     }, settingsKeptOnImport()));
     toast("Imported " + parsed.players.length + " players from the workbook.");
   });
@@ -574,10 +573,10 @@ function tableFromDocs(docs, first, skip) {
 
 /* The Games sheet: one row per game in the given rounds' saved pairings, with White (the challenger) and Black (the challenged). */
 function gamesSheetRows(docs) {
-  var rows = [["Round", "Pairing", "White", "Black", "White rank", "Black rank", "Result", "Game link", "Kind"]];
+  var rows = [["Round", "Pairing", "White", "Black", "White rank", "Black rank", "Result", "Game link", "Source"]];
   docs.slice().sort(function (a, b) { return (a.round || 0) - (b.round || 0); }).forEach(function (doc) {
     (doc.pairs || []).forEach(function (g, i) {
-      rows.push([doc.round, g.board || i + 1, g.bName, g.aName, g.bRank || "", g.aRank || "", g.result ? (normalizeResult(g.result) || g.result) : "", g.link || "", g.kind || ""]);
+      rows.push([doc.round, g.pairingNumber || i + 1, g.bName, g.aName, g.bRank || "", g.aRank || "", g.result ? (normalizeResult(g.result) || g.result) : "", g.link || "", g.source || ""]);
     });
   });
   return rows;
@@ -586,7 +585,7 @@ function gamesSheetRows(docs) {
 /* The Byes sheet: every bye request (or only the given round's), oldest first. */
 function byesSheetRows(onlyRound) {
   var rows = [["Round", "Player", "Requested at"]];
-  moves.filter(function (m) { return m.type === "bye" && (onlyRound == null || m.round === onlyRound); })
+  byesAndRevocations.filter(function (m) { return m.type === "bye" && (onlyRound == null || m.round === onlyRound); })
     .sort(function (a, b) { return (a.round || 0) - (b.round || 0) || (a.at || 0) - (b.at || 0); })
     .forEach(function (m) { rows.push([m.round, knownPlayerName(m.playerId) || m.playerId, utcTimeText(m.at) || ""]); });
   return rows;
@@ -601,9 +600,9 @@ function ladderSheetRows() {
 
 /* The Challenges sheet: this round's challenges, oldest first, with readable column names. */
 function challengesSheetRows() {
-  var cols = ["round", "challengerName", "challengerRank", "targetName", "targetRank", "pref", "at"];
+  var cols = ["round", "challengerName", "challengerRank", "targetName", "targetRank", "preference", "at"];
   var rows = tableFromDocs(challenges.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); }), cols, ["id", "challengerId", "targetId", "status"]);
-  var names = { round: "Round", challengerName: "Challenger", challengerRank: "Challenger rank", targetName: "Challenged", targetRank: "Challenged rank", pref: "Choice number", at: "Sent at" };
+  var names = { round: "Round", challengerName: "Challenger", challengerRank: "Challenger rank", targetName: "Challenged", targetRank: "Challenged rank", preference: "Choice number", at: "Sent at" };
   rows[0] = rows[0].map(function (c) { return names[c] || c; });
   return rows;
 }
@@ -681,12 +680,12 @@ function exportAllToExcel() { downloadWorkbook(allDataSheets(), "4545-ladder-all
 /* Spreadsheet of this round only. */
 function exportCurrentRoundToExcel() { downloadWorkbook(currentRoundSheets(), "4545-ladder-round-" + round() + "-" + todayStamp()); }
 
-/* The Full Backup file contents: the ladder record and every collection exactly as stored. This is the only file Restore reads. */
-var BACKUP_APP = "4545-ladder-backup", BACKUP_VERSION = 1;
+/* The Full Backup file contents: the ladder record and every collection. This is the only file Restore reads. */
+var BACKUP_APP = "4545-ladder-backup", BACKUP_VERSION = 2;   /* version 1 backups (before the field and collection renames) are converted when they are chosen */
 
 function fullBackupData() {
   var copies = function (a) { return a.map(function (x) { return Object.assign({}, x); }); };
-  return { app: BACKUP_APP, version: BACKUP_VERSION, exportedAt: new Date().toISOString(), round: round(), ladder: ladder, pairings: copies(pairingsDocs), challenges: copies(challenges), moves: copies(moves), inactivity: copies(inactivityDocs), cards: copies(cardDocs), profiles: copies(profileDocs) };
+  return { app: BACKUP_APP, version: BACKUP_VERSION, exportedAt: new Date().toISOString(), round: round(), ladder: ladder, pairings: copies(pairingsDocs), challenges: copies(challenges), byesAndRevocations: copies(byesAndRevocations), inactivity: copies(inactivityDocs), cards: copies(cardDocs), profiles: copies(profileDocs) };
 }
 
 /* Offers the Full Backup (JSON) for download. */
@@ -695,7 +694,18 @@ function downloadFullBackup() {
 }
 
 /* The collections a backup contains and Restore replaces. */
-var RESTORED_COLLECTIONS = ["pairings", "challenges", "moves", "inactivity", "cards", "profiles"];
+var RESTORED_COLLECTIONS = ["pairings", "challenges", "byesAndRevocations", "inactivity", "cards", "profiles"];
+
+/* A backup made by an earlier version, with today's collection and field names. */
+function upgradeBackup(b) {
+  if (!b || typeof b !== "object") return b;
+  var out = Object.assign({}, b);
+  if (out.moves && !out.byesAndRevocations) out.byesAndRevocations = out.moves;
+  delete out.moves;
+  if (out.ladder && typeof out.ladder === "object") out.ladder = upgradeStoredRow("ladder", out.ladder);
+  ["pairings", "challenges", "profiles"].forEach(function (c) { if (Array.isArray(out[c])) out[c] = out[c].map(function (r) { return upgradeStoredRow(c, r); }); });
+  return out;
+}
 
 /* Reads a chosen backup file and, if it is a valid ladder backup of a version this page understands, keeps it in backupToRestore
    for the moderator to confirm. Otherwise sets restoreMessage. */
@@ -705,7 +715,7 @@ function chooseBackupFile(file) {
   var rd = new FileReader();
   rd.onload = function () {
     try {
-      var b = JSON.parse(String(rd.result));
+      var b = upgradeBackup(JSON.parse(String(rd.result)));
       if (!b || typeof b !== "object" || !b.ladder || typeof b.ladder !== "object" || !Array.isArray(b.pairings)) throw new Error("bad");
       if (b.app != null && b.app !== BACKUP_APP) throw new Error("bad");
       RESTORED_COLLECTIONS.forEach(function (c) { if (b[c] != null && !Array.isArray(b[c])) throw new Error("bad"); });
@@ -721,7 +731,7 @@ function chooseBackupFile(file) {
 /* One sentence describing a backup file (when it was made and how much it holds), shown before restoring. */
 function backupSummary(b) {
   var n = function (k) { return (b[k] || []).length; };
-  return "Backup from " + (b.exportedAt ? utcTimeText(Date.parse(b.exportedAt)) : "an unknown time") + ": round " + (b.ladder.round || "?") + ", " + (b.ladder.players || []).length + " players, " + n("pairings") + " saved rounds, " + n("challenges") + " challenges, " + n("moves") + " byes and revocations, " + n("cards") + " cards, " + n("profiles") + " profiles.";
+  return "Backup from " + (b.exportedAt ? utcTimeText(Date.parse(b.exportedAt)) : "an unknown time") + ": round " + (b.ladder.round || "?") + ", " + (b.ladder.players || []).length + " players, " + n("pairings") + " saved rounds, " + n("challenges") + " challenges, " + n("byesAndRevocations") + " byes and revocations, " + n("cards") + " cards, " + n("profiles") + " profiles.";
 }
 
 /* Replaces everything with the loaded backup. First a safety copy of the current data is offered for download (cancelling that
@@ -733,7 +743,7 @@ function restoreFromBackup() {
   act(async function () {
     await saveDownload("4545-ladder-safety-copy-" + todayStamp() + ".json", JSON.stringify(fullBackupData(), null, 2), "Safety copy of the current data saved.");
     var strip = function (d) { var o = Object.assign({}, d); delete o.id; return o; };
-    var current = { pairings: pairingsDocs, challenges: challenges, moves: moves, inactivity: inactivityDocs, cards: cardDocs, profiles: profileDocs };
+    var current = { pairings: pairingsDocs, challenges: challenges, byesAndRevocations: byesAndRevocations, inactivity: inactivityDocs, cards: cardDocs, profiles: profileDocs };
     var writes = [], deletes = [];
     RESTORED_COLLECTIONS.forEach(function (col) {
       var keep = {};
@@ -745,6 +755,8 @@ function restoreFromBackup() {
       });
       (current[col] || []).forEach(function (old) { if (!keep[old.id]) deletes.push(function () { return db.doc(col + "/" + old.id).delete(); }); });
     });
+    /* Anything still saved in the older bye collection (moves) is removed too, so it can't come back. */
+    olderByeRows.forEach(function (old) { deletes.push(function () { return db.doc("moves/" + old.id).delete(); }); });
     var steps = writes.concat(deletes).concat([function () { return db.doc("ladder/current").set(b.ladder); }]), done = 0;
     try {
       for (var i = 0; i < steps.length; i++) { await steps[i](); done++; }
@@ -754,6 +766,39 @@ function restoreFromBackup() {
     }
     backupToRestore = null; restoreMessage = "";
   }, "Backup restored.");
+}
+
+/* Every saved row still in an older format (see "older saved data" in shared.js), as { readFrom, collection, id, row }. */
+function staleStoredRows() {
+  var out = [];
+  Object.keys(staleStored).forEach(function (from) {
+    Object.keys(staleStored[from]).forEach(function (id) { var e = staleStored[from][id]; out.push({ readFrom: from, collection: e.collection, id: e.id, row: e.row }); });
+  });
+  return out;
+}
+
+/* Saves every row that is still in an older format under today's names (and moves rows out of the older collections). Safe to run twice. */
+function updateSavedData() {
+  var items = staleStoredRows(); if (!items.length) return;
+  act(async function () {
+    await saveDownload("4545-ladder-safety-copy-" + todayStamp() + ".json", JSON.stringify(fullBackupData(), null, 2), "Safety copy of the current data saved.");
+    var strip = function (d) { var o = Object.assign({}, d); delete o.id; return o; };
+    for (var i = 0; i < items.length; i++) await db.doc(items[i].collection + "/" + items[i].id).set(strip(items[i].row));
+    for (var j = 0; j < items.length; j++) if (items[j].readFrom !== items[j].collection && items[j].readFrom !== "ladder") await db.doc(items[j].readFrom + "/" + items[j].id).delete();
+    confirmKey = null;
+  }, "Saved data updated (" + items.length + (items.length === 1 ? " item)." : " items)."));
+}
+
+/* The Update Saved Data part of the Export/Restore section; only shown while something is saved in an older format. */
+function updateSavedDataBlock() {
+  var n = staleStoredRows().length;
+  if (!n) return null;
+  return h("div", { class: "stack-tight space-above" },
+    h("h3", { text: "Update Saved Data" }),
+    h("p", { class: "small muted", text: n + (n === 1 ? " saved item uses" : " saved items use") + " names from an earlier version of this page (such as the pairing sides, bye requests and moderators list). The page reads them correctly as they are, and this saves them under the current names. A backup of the current data is prepared for download first. It is safe to run again." }),
+    confirmKey === "updatedata"
+      ? confirmBox("Update " + n + (n === 1 ? " saved item" : " saved items") + " now?", "Update now", updateSavedData)
+      : h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: function () { ask("updatedata"); } }, "Update Saved Data")));
 }
 
 /* The Restore From Backup part of the Export/Restore section. */
@@ -774,13 +819,14 @@ function restoreBlock() {
 function exportBlock() {
   return h("div", { class: "stack-tight space-above" },
     downloads ? h("h3", { text: "Export Data" }) : null,
-    downloads ? h("p", { class: "small muted", text: "Download a spreadsheet you can keep as a record or open in Google Sheets. The full backup (JSON) keeps every field exactly as stored and is the only file Restore can use." }) : null,
+    downloads ? h("p", { class: "small muted", text: "Download a spreadsheet you can keep as a record or open in Google Sheets. The full backup (JSON) keeps every field and is the only file Restore can use." }) : null,
     downloads ? h("div", { class: "row" },
       h("button", { class: "ghost", onclick: exportAllToExcel }, "Export All Data (Excel)"),
       h("button", { class: "ghost", onclick: exportCurrentRoundToExcel }, "Export Current Round (Excel)"),
       h("button", { class: "ghost", onclick: downloadFullBackup }, "Full Backup (JSON, used to restore)")) : null,
     downloads ? h("p", { class: "small muted", text: "Current Round includes this round's ladder list, games, challenges and byes." }) : null,
-    restoreBlock());
+    restoreBlock(),
+    updateSavedDataBlock());
 }
 
 /* ---------- spreadsheet parsing ---------- */
@@ -804,7 +850,19 @@ function parseDelimitedText(text) {
   return rows;
 }
 
-/* Turns rows (with or without a Rank / Name / Immunity header) into a ladder list. Returns { players, dups }, where dups are repeated names. */
+/* A start date typed as YYYY-MM-DD or day/month/year, as YYYY-MM-DD; null if it is empty or not a real date. */
+function parseStartDate(text) {
+  var t = String(text == null ? "" : text).trim(), y, mo, d;
+  var iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t), dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  if (iso) { y = +iso[1]; mo = +iso[2]; d = +iso[3]; } else if (dmy) { d = +dmy[1]; mo = +dmy[2]; y = +dmy[3]; } else return null;
+  var dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return y + "-" + ("0" + mo).slice(-2) + "-" + ("0" + d).slice(-2);
+}
+
+/* Turns rows (with or without a Rank / Name / Immunity / Start Date header) into a ladder list.
+   A Rank of W marks a withdrawn player: they are left off the ladder. Returns { players, withdrawn, starts, dups }:
+   withdrawn is [{ id, name }], starts is { player id: YYYY-MM-DD } for anyone with a start date, dups are repeated names. */
 function playersFromRows(rows) {
   rows = rows.map(function (r) { return r.map(function (c) { return String(c == null ? "" : c).trim(); }); })
              .filter(function (r) { return r.some(Boolean); });
@@ -814,37 +872,45 @@ function playersFromRows(rows) {
   var rankKeys = ["rank", "ranking", "position", "pos", "spot", "place", "ladderrank"];
   var nameKeys = ["name", "username", "player", "playername", "fullname"];
   var hasHeader = head.some(function (x) { return rankKeys.indexOf(x) >= 0 || nameKeys.indexOf(x) >= 0; });
-  var iRank = -1, iName = -1, iImm = -1;
+  var iRank = -1, iName = -1, iImm = -1, iStart = -1;
+  var isWithdrawnRank = function (s) { return /^w(ithdrawn)?$/i.test(s || ""); };
   if (hasHeader) {
     iRank = head.findIndex(function (x) { return rankKeys.indexOf(x) >= 0; });
     iName = head.findIndex(function (x) { return nameKeys.indexOf(x) >= 0; });
     iImm = head.findIndex(function (x) { return x.indexOf("immun") === 0; });
+    iStart = head.findIndex(function (x) { return x.indexOf("start") === 0 || x.indexOf("join") === 0; });
     if (iName < 0) iName = iRank === 0 ? 1 : 0;
     rows = rows.slice(1);
-  } else if (rows[0].length > 1 && /^\d+$/.test(rows[0][0])) { iRank = 0; iName = 1; }
+  } else if (rows[0].length > 1 && (/^\d+$/.test(rows[0][0]) || isWithdrawnRank(rows[0][0]))) { iRank = 0; iName = 1; }
   else { iName = 0; }
   var list = [];
   rows.forEach(function (r, n) {
     var name = (r[iName] || "").trim();
     if (!name) return;
+    var wd = iRank >= 0 && isWithdrawnRank(r[iRank]);
     var rk = iRank >= 0 && /^\d+$/.test(r[iRank] || "") ? Number(r[iRank]) : null;
-    if (iRank >= 0 && rk == null) return;
+    if (iRank >= 0 && rk == null && !wd) return;
     var im = iImm >= 0 && /^(y|yes|true|1|x|immune)$/i.test(r[iImm] || "");
-    list.push({ rank: rk, name: name, immune: im, n: n });
+    var startText = iStart >= 0 ? (r[iStart] || "") : "", start = parseStartDate(startText);
+    if (startText && !start) throw new Error("The start date for " + name + " (" + startText + ") isn't a date. Use YYYY-MM-DD or day/month/year.");
+    list.push({ rank: rk, name: name, earnedImmune: im, withdrawn: wd, start: start, n: n });
   });
   if (!list.length) throw new Error("No player names found. The sheet needs a Name column.");
-  if (list.every(function (p) { return p.rank != null; })) list.sort(function (a, b) { return a.rank - b.rank || a.n - b.n; });
-  var seen = {};
-  var out = list.map(function (p) {
-    var base = p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "player";
-    var id = base, k = 2;
+  var ranked = list.filter(function (p) { return !p.withdrawn; });
+  if (ranked.every(function (p) { return p.rank != null; })) ranked.sort(function (a, b) { return a.rank - b.rank || a.n - b.n; });
+  var seen = {}, starts = {}, withdrawn = [];
+  var idFor = function (p) {
+    var base = playerIdFromUsername(p.name), id = base, k = 2;
     while (seen[id]) id = base + "-" + k++;
     seen[id] = true;
-    return { id: id, name: p.name, immune: p.immune };
-  });
+    if (p.start) starts[id] = p.start;
+    return id;
+  };
+  var out = ranked.map(function (p) { return { id: idFor(p), name: p.name, earnedImmune: p.earnedImmune }; });
+  list.filter(function (p) { return p.withdrawn; }).forEach(function (p) { withdrawn.push({ id: idFor(p), name: p.name }); });
   var names = {}, dups = [];
-  out.forEach(function (p) { var key = p.name.toLowerCase(); if (names[key]) dups.push(p.name); names[key] = true; });
-  return { players: out, dups: dups };
+  out.concat(withdrawn).forEach(function (p) { var key = p.name.toLowerCase(); if (names[key]) dups.push(p.name); names[key] = true; });
+  return { players: out, withdrawn: withdrawn, starts: starts, dups: dups };
 }
 
 /* Runs a ladder import, keeps the result as a preview to confirm (or shows the error), and redraws. */
@@ -852,27 +918,6 @@ function previewLadderImport(fn) {
   ladderImportError = ""; pendingLadderImport = null;
   try { pendingLadderImport = fn(); } catch (e) { ladderImportError = e.message || "That file could not be read."; }
   render();
-}
-
-/* Handles choosing a ladder file (.xlsx or .csv) in the ladder import box and shows a preview. */
-function chooseLadderFile(ev) {
-  var f = ev.target.files && ev.target.files[0];
-  if (!f) return;
-  var isSheet = /\.(xlsx|xls|xlsm)$/i.test(f.name);
-  var rd = new FileReader();
-  rd.onload = function () {
-    previewLadderImport(function () {
-      if (isSheet) {
-        if (!window.XLSX) throw new Error("Excel files could not be opened here. Save the sheet as CSV and choose that file.");
-        var wb = XLSX.read(rd.result, { type: "array" });
-        var ws = wb.Sheets[wb.SheetNames[0]];
-        return playersFromRows(XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" }));
-      }
-      return playersFromRows(parseDelimitedText(String(rd.result)));
-    });
-  };
-  rd.onerror = function () { ladderImportError = "That file could not be read."; render(); };
-  if (isSheet) rd.readAsArrayBuffer(f); else rd.readAsText(f);
 }
 
 /* Shows a preview of the ladder text pasted into the import box. */
@@ -884,8 +929,24 @@ function previewPastedLadder() {
 function useExampleLadder() {
   var names = ["Avery Lindqvist", "Marcus Oyelaran", "Priya Raman", "Tomás Herrera", "Hana Kobayashi", "Declan Murphy", "Sofia Petrov", "Jamal Whitfield", "Ingrid Solheim", "Wei Zhang", "Nadia Haddad", "Owen Fitzgerald"];
   previewLadderImport(function () {
-    return { players: names.map(function (n, i) { return { id: n.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name: n, immune: i === 2 || i === 6 }; }), dups: [], sample: true };
+    return { players: names.map(function (n, i) { return { id: n.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name: n, earnedImmune: i === 2 || i === 6 }; }), withdrawn: [], starts: {}, dups: [], sample: true };
   });
+}
+
+/* Saves what a ladder import says about people's profiles: a start date for anyone who has one, and a profile (name and start date) for each
+   withdrawn player. Never touches availability or time control. */
+async function saveImportedProfiles(imp) {
+  var ids = Object.keys(imp.starts || {}).concat((imp.withdrawn || []).map(function (p) { return p.id; }));
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    if (ids.indexOf(id) !== i) continue;
+    var wd = (imp.withdrawn || []).find(function (p) { return p.id === id; });
+    var next = Object.assign({}, savedProfile(id) || {}); delete next.id;
+    if (imp.starts && imp.starts[id]) next.startDate = imp.starts[id];
+    if (wd && !next.name) next.name = wd.name;
+    next.updatedAt = Date.now();
+    await db.doc("profiles/" + id).set(next);
+  }
 }
 
 /* Makes the pending imported ladder the live ladder. */
@@ -897,12 +958,13 @@ function loadImportedLadder() {
     if (!imp.sample) imp = Object.assign({}, imp, { players: await PLATFORM.withOfficialNames(imp.players) });
     await db.doc("ladder/current").set(Object.assign({
       players: imp.players,
-      maxJump: ladder ? maxJump() : 5,
+      challengeReach: ladder ? challengeReach() : 5,
       round: ladder ? round() : 1,
       importedAt: Date.now()
     }, settingsKeptOnImport()));
+    await saveImportedProfiles(imp);
     pendingLadderImport = null; pastedLadderText = "";
-  }, "Ladder loaded: " + imp.players.length + " players.");
+  }, "Ladder loaded: " + imp.players.length + " players" + (imp.withdrawn && imp.withdrawn.length ? " and " + imp.withdrawn.length + " withdrawn" : "") + ".");
 }
 
 /* Strikes lower a player one rank; a third round after being marked removes them. Returns the new order and what happened. */
@@ -1135,7 +1197,7 @@ function addPlayer() {
     id = playerIdFromUsername(official);
     if (indexOf(id) >= 0) throw new Error(official + " is already on the ladder.");
     reds = redCardsFor(id);
-    await db.doc("ladder/current").update({ players: players().concat([{ id: id, name: official, immune: false }]) });
+    await db.doc("ladder/current").update({ players: players().concat([{ id: id, name: official, earnedImmune: false }]) });
     try {
       for (var i = 0; i < reds.length; i++) await db.doc("cards/" + reds[i].id).delete();
     } catch (e) {
@@ -1216,23 +1278,24 @@ function importPlayerInfoFromWorkbook() {
     var col = function (name) { return head.findIndex(function (x) { return x.indexOf(name) === 0; }); };
     var cJoin = col("join"), cUser = col("username"), cAv = col("availability"), cTc = col("preferred");
     if (cUser < 0) throw new Error("The Player Info tab needs a Username column.");
-    var done = 0, skipped = 0;
+    var done = 0, withdrawnCount = 0;
     for (var r = 1; r < rows.length; r++) {
       var row = rows[r], nm = cellToText(row[cUser]);
       if (!nm) continue;
       var id = playerIdFromUsername(nm);
-      if (indexOf(id) < 0) { skipped++; continue; }
       var cur = savedProfile(id) || {}, next = Object.assign({}, cur); delete next.id;
-      var jm = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(cellToText(row[cJoin]));
-      if (jm) next.joined = jm[3] + "-" + ("0" + jm[2]).slice(-2) + "-" + ("0" + jm[1]).slice(-2);
+      /* Anyone not on the ladder is a withdrawn player: they still get their start date, and a name so their profile can be found. */
+      if (indexOf(id) < 0) { withdrawnCount++; if (!next.name && !knownPlayerName(id)) next.name = nm.slice(0, 100); }
+      var startDate = parseStartDate(cellToText(row[cJoin]));
+      if (startDate) next.startDate = startDate;
       var av = cellToText(row[cAv]).slice(0, 200), tc = cellToText(row[cTc]).slice(0, 200);
       if (av && !next.availability) next.availability = av;
-      if (tc && !next.timeControl) next.timeControl = tc;
+      if (tc && !next.preferredTimeControl) next.preferredTimeControl = tc;
       next.updatedAt = Date.now();
       await db.doc("profiles/" + id).set(next);
       done++;
     }
-    toast("Imported info for " + done + " players" + (skipped ? ". " + skipped + " rows weren't on the ladder." : "."));
+    toast("Imported info for " + done + " players" + (withdrawnCount ? ", " + withdrawnCount + " of them withdrawn." : "."));
   });
 }
 
@@ -1244,7 +1307,7 @@ function moderatorRoundGames(doc) {
     h("ul", { class: "feed", style: "padding:8px 0 0;list-style:none" }, pairs.map(function (p, i) {
       return h("li", {},
         h("div", { class: "matchup" },
-          h("span", { class: "meta num", text: "Pairing " + (p.board || i + 1) + "  " }),
+          h("span", { class: "meta num", text: "Pairing " + (p.pairingNumber || i + 1) + "  " }),
           h("b", { text: p.bName }), p.bRank ? " (#" + p.bRank + ")" : "", " vs ",
           h("b", { text: p.aName }), p.aRank ? " (#" + p.aRank + ")" : "",
           h("div", { class: "meta" }, p.result ? "Result " + (normalizeResult(p.result) || p.result) : "No result entered",
@@ -1277,7 +1340,7 @@ function pastRoundsToolsSection() {
 /* One pairing in a list. With showEditors it has the result and game-link editors (and the forfeit re-pairing checkboxes); without, it is a read-only row. */
 function pairingRow(p, i, showEditors, extra) {
   var meta = function () {
-    var t = p.kind === "manual" || p.kind === "repair" ? "Set by the moderator." : p.bName + " challenged " + p.aName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
+    var t = p.source === "manual" || p.source === "repairing" ? "Set by the moderator." : p.bName + " challenged " + p.aName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
     if (showEditors && p.repeatRound) t += " Repeat of round " + p.repeatRound + ".";
     return t;
   };
@@ -1285,8 +1348,8 @@ function pairingRow(p, i, showEditors, extra) {
   return h("li", { style: hl ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
     h("div", { class: "matchup" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }), h("b", { text: p.bName }), " (#" + p.bRank + ") vs ", h("b", { text: p.aName }), " (#" + p.aRank + ")",
       hl ? [" ", chip("Repeat of round " + p.repeatRound, "bye")] : null,
-      p.kind === "manual" ? [" ", chip("Manual", "")] : null,
-      p.kind === "repair" ? [" ", chip("Re-pairing", "")] : null,
+      p.source === "manual" ? [" ", chip("Manual", "")] : null,
+      p.source === "repairing" ? [" ", chip("Re-pairing", "")] : null,
       h("div", { class: "meta", text: meta() })),
     showEditors ? h("select", { class: "compact-select", id: "res-" + i, "aria-label": "Result for pairing " + (i + 1), disabled: busy,
       onchange: function (e) { saveGameResult(i, e.target.value); } },
@@ -1320,7 +1383,7 @@ function setEligibleForNewPairing(i, side, on) {
 function playersEligibleForNewPairing(saved) {
   var pairs = (saved && saved.pairs) || [], used = {}, out = [], seen = {}, inGame = {}, d = challengeState();
   pairs.forEach(function (p) { inGame[p.a] = 1; inGame[p.b] = 1; });
-  pairs.forEach(function (p) { if (p.kind === "repair") { used[p.a] = 1; used[p.b] = 1; } });
+  pairs.forEach(function (p) { if (p.source === "repairing") { used[p.a] = 1; used[p.b] = 1; } });
   var byes = (saved && saved.byes) || [];
   players().forEach(function (q) {
     if (!inGame[q.id] && byes.indexOf(q.id) < 0 && !used[q.id] && !seen[q.id]) { seen[q.id] = 1; out.push({ id: q.id, name: q.name, immune: isImmune(q, d), unpaired: true }); }
@@ -1335,10 +1398,10 @@ function playersEligibleForNewPairing(saved) {
   return out;
 }
 
-/* The two players chosen for a new pairing, and whether the section is open. The saved game is marked kind: "repair" (an old name kept so saved data still reads). */
+/* The two players chosen for a new pairing, and whether the section is open. The saved game is marked source: "repairing". */
 var newPairingPick = { x: "", y: "" }, newPairingOpen = false;
 
-/* Adds a moderator-made new pairing between the two chosen eligible players, marked kind "repair" in the saved games. */
+/* Adds a moderator-made new pairing between the two chosen eligible players, marked source "repairing" in the saved games. */
 function addNewPairing(saved) {
   var x = newPairingPick.x, y = newPairingPick.y;
   act(async function () {
@@ -1349,7 +1412,7 @@ function addNewPairing(saved) {
     var ix = indexOf(x), iy = indexOf(y);
     var hi = ix <= iy ? x : y, lo = ix <= iy ? y : x;
     var pairs = (saved.pairs || []).map(function (p) { return Object.assign({}, p); });
-    pairs.push({ a: hi, b: lo, aName: playerNameById(hi), bName: playerNameById(lo), aRank: indexOf(hi) + 1, bRank: indexOf(lo) + 1, result: "", link: "", kind: "repair" });
+    pairs.push({ a: hi, b: lo, aName: playerNameById(hi), bName: playerNameById(lo), aRank: indexOf(hi) + 1, bRank: indexOf(lo) + 1, result: "", link: "", source: "repairing" });
     await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
     newPairingPick = { x: "", y: "" };
   }, "New pairing added.");
@@ -1482,7 +1545,7 @@ var openAttempts = new Set(), manualPairOpen = false, manualDraft = { challenger
 /* Manual pairings only check for repeats: a game from the last three rounds is flagged, and a back-to-back rematch is refused. */
 function manualPairing(c, t) {
   var ps = players(), ci = indexOf(c), ti = indexOf(t);
-  return { a: t, b: c, aName: ps[ti].name, bName: ps[ci].name, aRank: ti + 1, bRank: ci + 1, kind: "manual", choice: null, repeatRound: recentPairingRounds().get(pairingKey(c, t)) || null };
+  return { a: t, b: c, aName: ps[ti].name, bName: ps[ci].name, aRank: ti + 1, bRank: ci + 1, source: "manual", choice: null, repeatRound: recentPairingRounds().get(pairingKey(c, t)) || null };
 }
 
 /* Adds the chosen challenger and opponent to the manual list, after checking the choice is allowed. */
@@ -1588,7 +1651,7 @@ function moderatorSection(key, title, kids) {
 
 /* Moderator Tools, block 1: the Starting Workbook section (choose the file, import Player Info, import the ladder). */
 function startingWorkbookBlocks() {
-  var synced = ladder && ladder.lastSync ? new Date(ladder.lastSync).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
+  var synced = ladder && ladder.lastImportedAt ? new Date(ladder.lastImportedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
   return [
     h("div", { class: "stack" },
       h("h3", { text: "Starting Workbook" }),
@@ -1597,7 +1660,7 @@ function startingWorkbookBlocks() {
       startingWorkbook ? h("p", { class: "small" }, "Loaded " + startingWorkbook.name + ". Tabs: " + startingWorkbook.wb.SheetNames.length + ".") : h("p", { class: "small muted", text: "No workbook chosen yet." })),
     h("div", { class: "stack" },
       h("h3", { text: "Player Info" }),
-      h("p", { class: "small muted", text: "Fills each player's start date, availability and preferred time control from the Player Info tab. Availability and time control are only filled where the player's profile is still empty." }),
+      h("p", { class: "small muted", text: "Fills each player's start date, availability and preferred time control from the Player Info tab, including withdrawn players (anyone not on the ladder). Availability and time control are only filled where the player's profile is still empty." }),
       h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy || !startingWorkbook, onclick: importPlayerInfoFromWorkbook }, "Import Player Info"))),
     h("div", { class: "stack" },
       h("p", { class: "small muted", text: "Imports Ranking, Username and Immunity from " + LADDER_TAB.label + " as a starting point. " + (synced ? "Last imported " + synced + "." : "Not imported yet.") }),
@@ -1608,24 +1671,26 @@ function startingWorkbookBlocks() {
   ];
 }
 
-/* Moderator Tools, block 2: "Or load from a file" (an Excel/CSV file or pasted rows), with the preview and the Load/Replace buttons. */
+/* Moderator Tools, block 2: "Or Paste Rows" (rows copied from a sheet), with the preview and the Load/Replace buttons. */
 function ladderFileImportBlock() {
-  var rowsInfo = pendingLadderImport
+  var imp = pendingLadderImport, wd = imp && imp.withdrawn || [], startCount = imp ? Object.keys(imp.starts || {}).length : 0;
+  var rowsInfo = imp
     ? h("div", { class: "preview" },
-        h("b", { text: (pendingLadderImport.sample ? "Example ladder: " : "Found ") + pendingLadderImport.players.length + " players" }),
-        h("span", { text: pendingLadderImport.players.slice(0, 3).map(function (p, i) { return "#" + (i + 1) + " " + p.name; }).join(", ") + (pendingLadderImport.players.length > 3 ? ", ..." : "") }),
-        pendingLadderImport.dups.length ? h("span", { class: "warn-text", text: "Repeated names: " + pendingLadderImport.dups.join(", ") + ". Each is kept as its own player." }) : null,
+        h("b", { text: (imp.sample ? "Example ladder: " : "Found ") + imp.players.length + " players on the ladder" + (wd.length ? " and " + wd.length + " withdrawn" : "") }),
+        h("span", { text: imp.players.slice(0, 3).map(function (p, i) { return "#" + (i + 1) + " " + p.name; }).join(", ") + (imp.players.length > 3 ? ", ..." : "") }),
+        wd.length ? h("span", { text: "Withdrawn (not on the ladder): " + wd.map(function (p) { return p.name; }).join(", ") + "." }) : null,
+        startCount ? h("span", { text: "Start dates found for " + startCount + (startCount === 1 ? " player." : " players.") }) : null,
+        imp.dups.length ? h("span", { class: "warn-text", text: "Repeated names: " + imp.dups.join(", ") + ". Each is kept as its own player." }) : null,
         confirmKey === "loadladder"
           ? confirmBox(ladder ? "Replace the current ladder? Ranks and immunity are overwritten." : "Load this ladder?", "Load ladder", loadImportedLadder)
           : h("div", { class: "row" }, h("button", { disabled: busy, onclick: function () { ask("loadladder"); } }, ladder ? "Replace ladder" : "Load ladder"),
               h("button", { class: "ghost", onclick: function () { pendingLadderImport = null; render(); } }, "Discard")))
     : null;
   return h("div", { class: "stack" },
-    h("h3", { text: "Or load from a file" }),
-    h("p", { class: "small muted", text: "Use columns Rank, Name and, if you like, Immune (yes or no). Upload an Excel or CSV file, or paste the rows straight from your sheet. Without a Rank column, the order of the rows is the ranking." }),
-    h("label", { class: "field", for: "file-in" }, "Excel or CSV file", h("input", { id: "file-in", type: "file", accept: ".xlsx,.xls,.xlsm,.csv,.tsv,.txt", onchange: chooseLadderFile })),
-    h("label", { class: "field", for: "paste-in" }, "Or paste rows",
-      h("textarea", { id: "paste-in", placeholder: "Rank\tName\tImmune\n1\tJordan Reyes\tno", oninput: function (e) { pastedLadderText = e.target.value; } }, pastedLadderText)),
+    h("h3", { text: "Or Paste Rows" }),
+    h("p", { class: "small muted", text: "Paste rows straight from your sheet with the columns Rank, Name and, if you like, Immune (yes or no) and Start Date (YYYY-MM-DD or day/month/year). Enter W as the Rank for a withdrawn player: they are left off the ladder, and get a profile marked withdrawn with their start date. A start date also fills in that player's profile. Without a Rank column, the order of the rows is the ranking." }),
+    h("label", { class: "field", for: "paste-in" }, "Rows from your sheet",
+      h("textarea", { id: "paste-in", placeholder: "Rank\tName\tImmune\tStart Date\n1\tJordan Reyes\tno\t2025-11-18\nW\tSam Okafor\t\t2025-11-18", oninput: function (e) { pastedLadderText = e.target.value; } }, pastedLadderText)),
     h("div", { class: "row" },
       h("button", { class: "ghost", onclick: previewPastedLadder, disabled: busy }, "Read pasted rows"),
       !ladder ? h("button", { class: "link", onclick: useExampleLadder }, "Try an example ladder") : null),
@@ -1635,7 +1700,7 @@ function ladderFileImportBlock() {
 
 /* Moderator Tools, block 3: the "Round N" section: Start Next Round, Clear All Challenges, Challenge Reach, the cutoff and game deadline editors, and the pairings and results section. */
 function currentRoundToolsBlock(d) {
-  var sd = reachDraft || { maxJump: maxJump() };
+  var sd = reachDraft || { challengeReach: challengeReach() };
   return h("div", { class: "stack" },
     confirmKey === "round"
       ? h("div", { class: "stack" }, nextRoundCutoffField(), confirmBox((function () {
@@ -1655,9 +1720,9 @@ function currentRoundToolsBlock(d) {
           h("button", { class: "ghost", disabled: busy || !challenges.length, onclick: function () { ask("clearall"); } }, "Clear all challenges"),
           h("div", { style: "display:flex;flex-direction:column;gap:4px;width:100%" },
             h("label", { for: "set-jump", style: "font-weight:600", text: "Edit Challenge Reach (spots a player may challenge up)" }),
-            h("div", { class: "small muted", text: "Currently at " + (players().length ? Math.min(100, Math.round(maxJump() / players().length * 100)) : 0) + "% of the " + players().length + " players on the ladder." }),
+            h("div", { class: "small muted", text: "Currently at " + (players().length ? Math.min(100, Math.round(challengeReach() / players().length * 100)) : 0) + "% of the " + players().length + " players on the ladder." }),
             h("div", { style: "display:flex;gap:8px;align-items:center" },
-              h("input", { id: "set-jump", type: "number", min: "1", value: sd.maxJump, style: "width:6em;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px", oninput: function (e) { reachDraft = { maxJump: e.target.value }; } }),
+              h("input", { id: "set-jump", type: "number", min: "1", value: sd.challengeReach, style: "width:6em;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px", oninput: function (e) { reachDraft = { challengeReach: e.target.value }; } }),
               h("button", { class: "ghost", disabled: busy, onclick: saveChallengeReach }, "Save")))),
     challengeCutoffEditor(),
     pairingsAndResultsSection());

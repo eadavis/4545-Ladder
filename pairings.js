@@ -20,7 +20,7 @@ function gameDeadlinesWarning() {
    Returns { game, white, opponentId, opponentName }. In a saved game, a is the challenged player (Black) and b is the challenger (White). */
 function gameForPlayer(games, id) {
   var mine = games.filter(function (x) { return x.a === id || x.b === id; });
-  var g = mine.find(function (x) { return x.kind === "repair"; }) || mine[0];
+  var g = mine.find(function (x) { return x.source === "repairing"; }) || mine[0];
   if (!g) return null;
   var white = g.b === id;
   return { game: g, white: white, opponentId: white ? g.a : g.b, opponentName: white ? g.aName : g.bName };

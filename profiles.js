@@ -74,8 +74,8 @@ function gamesOfPlayer(id) {
   return out;
 }
 
-/* A saved join date (YYYY-MM-DD) as a readable date, or null. */
-function formatJoinedDate(iso) {
+/* A saved start date (YYYY-MM-DD) as a readable date, or null. */
+function formatStartDate(iso) {
   if (!iso) return null;
   var t = Date.parse(iso + "T12:00:00Z");
   return isFinite(t) ? new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) : null;
@@ -129,7 +129,7 @@ function saveProfile() {
     var cur = savedProfile(id) || {};
     var next = Object.assign({}, cur); delete next.id;
     next.availability = String(draft.availability || "").trim().slice(0, 200);
-    next.timeControl = String(draft.timeControl || "").trim().slice(0, 200);
+    next.preferredTimeControl = String(draft.preferredTimeControl || "").trim().slice(0, 200);
     next.updatedAt = Date.now();
     await db.doc("profiles/" + id).set(next);
     profileDraft = null;
@@ -178,7 +178,7 @@ function profileRecordSummary(games) {
 /* The first box of a profile: name, Lichess link, ladder place, and the availability and time control (editable by the player or a moderator). */
 function profileHeaderSection(p, i, onLadder, id) {
   var prof = savedProfile(id) || {}, canEdit = canEditProfile(id);
-  var draft = profileDraft || (profileDraft = { availability: prof.availability || "", timeControl: prof.timeControl || "" });
+  var draft = profileDraft || (profileDraft = { availability: prof.availability || "", preferredTimeControl: prof.preferredTimeControl || "" });
   var field = function (key, label, inputId) {
     if (!canEdit) return h("div", { class: "profile-field" }, h("span", { class: "stat-label small muted", text: label }), prof[key] ? h("span", { text: prof[key] }) : h("span", { class: "muted", text: "Not set" }));
     return h("div", { class: "profile-field" },
@@ -190,13 +190,13 @@ function profileHeaderSection(p, i, onLadder, id) {
     h("h2", {}, h("span", {}, p.name, h("span", { class: "muted", style: "font-weight:400", text: " - " }), h("a", { class: "small", style: "font-weight:400", href: "https://lichess.org/@/" + encodeURIComponent(p.name), target: "_blank", rel: "noopener" }, "View on Lichess")), onLadder ? h("span", { class: "muted small num", text: "#" + (i + 1) + " on the ladder" }) : null),
     onLadder ? null : h("p", { class: "withdrawn" }, h("b", { text: "Withdrawn. " }), "This player is no longer on the ladder."),
     field("availability", "Availability", "pf-av"),
-    field("timeControl", "Preferred time control", "pf-tc"),
+    field("preferredTimeControl", "Preferred time control", "pf-tc"),
     canEdit ? h("div", { class: "row" }, h("button", { disabled: busy, onclick: saveProfile }, "Save")) : null);
 }
 
 /* The Record box: when they joined, rounds played, wins/draws/losses overall and by colour, streak, most played and most beaten. */
 function profileRecordSection(id, onLadder, games, summary, firstRound) {
-  var joined = formatJoinedDate((savedProfile(id) || {}).joined);
+  var joined = formatStartDate((savedProfile(id) || {}).startDate);
   var wdl = function (r) { return r.w + "-" + r.d + "-" + r.l; };
   return h("section", { class: "panel" },
     h("h2", { text: "Record" }),

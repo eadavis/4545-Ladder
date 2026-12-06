@@ -56,7 +56,7 @@ var backupToRestore = null, restoreMessage = "";
 var warningNotice = ""; /* shown at the top of the page when a permission check could not be completed */
 
 /* Live data from the database (each list is replaced whenever the database changes). */
-var ladder = null, challenges = [], moves = [], pairingsDocs = [], inactivityDocs = [], cardDocs = [], profileDocs = [];
+var ladder = null, challenges = [], byesAndRevocations = [], pairingsDocs = [], inactivityDocs = [], cardDocs = [], profileDocs = [];
 
 /* Which tab is showing. currentTab is null to open on whichever of Current Pairings or Issue Challenges players currently see;
    tabIsAutomatic is true for the one render where that automatic choice is in use. */
@@ -104,7 +104,7 @@ function players() { return (ladder && ladder.players) || []; }
 function round() { return (ladder && ladder.round) || 1; }
 
 /* Challenge Reach: how many spots above themselves a player may challenge. */
-function maxJump() { return ladder && ladder.maxJump != null ? ladder.maxJump : 5; }
+function challengeReach() { return ladder && ladder.challengeReach != null ? ladder.challengeReach : 5; }
 
 /* A player's place on the ladder as a 0-based position (rank 1 is 0), or -1 if not on it. */
 function indexOf(id) { return players().findIndex(function (p) { return p.id === id; }); }
@@ -117,14 +117,13 @@ function indexOf(id) { return players().findIndex(function (p) { return p.id ===
 function challengeState() {
   var importedAt = Math.max((ladder && ladder.importedAt) || 0, (ladder && ladder.roundStartedAt) || 0);
   var d = { immunityRevoked: new Set(), byeRequests: new Map(), byeCount: new Map(), challenges: [] };
-  moves.forEach(function (m) {
+  byesAndRevocations.forEach(function (m) {
     if (m.type === "revoke" && (m.at || 0) >= importedAt) d.immunityRevoked.add(m.playerId);
     if (m.type === "bye") {
       d.byeCount.set(m.playerId, (d.byeCount.get(m.playerId) || 0) + 1);
       if (m.round === round()) d.byeRequests.set(m.playerId, m.id);
     }
   });
-  /* Each saved challenge also carries status: "pending", kept from an earlier version of the page; nothing reads it. */
   d.challenges = challenges.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
   return d;
 }
@@ -145,7 +144,7 @@ function earnedImmunity() {
       var mi = indexOf(g.a);
       if (mi < 1) return;
       for (var ti = mi - 1; ti >= 0; ti--) {
-        if (mi - ti > maxJump() && !isNewPlayer(g.a)) break;
+        if (mi - ti > challengeReach() && !isNewPlayer(g.a)) break;
         if (!playedLastRoundTogether(g.a, ps[ti].id)) { set.add(g.a); break; }
       }
     });
@@ -155,7 +154,7 @@ function earnedImmunity() {
 }
 
 /* True when the player has immunity this round (earned from last round, or the imported flag before any round is recorded), even if they revoked it. */
-function hasImmunity(p) { var e = earnedImmunity(); return e.set ? e.set.has(p.id) : !!p.immune; }
+function hasImmunity(p) { var e = earnedImmunity(); return e.set ? e.set.has(p.id) : !!p.earnedImmune; }
 
 /* True when the player is immune right now: they have immunity and have not revoked it. */
 function isImmune(p, d) { return hasImmunity(p) && !d.immunityRevoked.has(p.id); }
@@ -337,7 +336,7 @@ function actIdx() {
     byRound[doc.round] = doc; played[doc.round] = pl; chal[doc.round] = ch;
   });
   var bye = {};
-  moves.forEach(function (m) { if (m.type === "bye") (bye[m.round] = bye[m.round] || new Set()).add(m.playerId); });
+  byesAndRevocations.forEach(function (m) { if (m.type === "bye") (bye[m.round] = bye[m.round] || new Set()).add(m.playerId); });
   pairingsDocs.forEach(function (doc) { (doc.byes || []).forEach(function (id) { (bye[doc.round] = bye[doc.round] || new Set()).add(id); }); });
   actCache = { byRound: byRound, played: played, chal: chal, bye: bye };
   return actCache;
@@ -517,15 +516,17 @@ function scrollToRound() {
    the ladder, then the name saved in a past game, then a card, and last the bare id from a round's starting order. */
 function knownNames() {
   var c = knownNamesCache;
-  if (c && c.ladder === ladder && c.pairings === pairingsDocs && c.cards === cardDocs) return c.names;
+  if (c && c.ladder === ladder && c.pairings === pairingsDocs && c.cards === cardDocs && c.profiles === profileDocs) return c.names;
   var names = Object.create(null), seenCard = {};
   pairingsDocs.forEach(function (doc) { Object.keys(doc.start || {}).forEach(function (id) { if (doc.start[id] != null) names[id] = id; }); });
   cardDocs.forEach(function (k) { if (k.name && k.playerId && !seenCard[k.playerId]) { seenCard[k.playerId] = 1; names[k.playerId] = k.name; } });
   pairingsDocs.forEach(function (doc) {
     (doc.pairs || []).forEach(function (g) { if (g.a && g.aName) names[g.a] = g.aName; if (g.b && g.bName) names[g.b] = g.bName; });
   });
+  /* A profile can carry the name of a player who is not in any game or on the ladder (a withdrawn player from the starting workbook). */
+  profileDocs.forEach(function (p) { if (p.name && (!names[p.id] || names[p.id] === p.id)) names[p.id] = p.name; });
   players().forEach(function (q) { names[q.id] = q.name; });
-  knownNamesCache = { ladder: ladder, pairings: pairingsDocs, cards: cardDocs, names: names };
+  knownNamesCache = { ladder: ladder, pairings: pairingsDocs, cards: cardDocs, profiles: profileDocs, names: names };
   return names;
 }
 
@@ -655,11 +656,93 @@ appEl.addEventListener("focusin", function (e) { if (/^(INPUT|TEXTAREA)$/.test(e
 
 appEl.addEventListener("focusout", function () { userIsTyping = false; if (redrawPending) setTimeout(render, 0); });
 
+/* ---------- older saved data ---------- */
+/* Earlier versions of the page saved some fields and two collections under other names. The page reads everything through upgradeStoredRow, which
+   returns a row with today's names (or the very same row when there is nothing to change), so old data still works. "Update Saved Data" in Moderator
+   Tools saves the converted rows (staleStored lists them). Once it has been run everywhere, this whole section, the old collections
+   (moves, admins) and the old names in the database rules can be deleted. */
+var OLDER_FIELD_NAMES = {
+  ladder: { maxJump: "challengeReach", lastSync: "lastImportedAt" },
+  challenges: { pref: "preference", status: null },
+  profiles: { joined: "startDate", timeControl: "preferredTimeControl" }
+};
+var staleStored = {};   /* { collection read from: { id: { collection, id, row } } } rows that were read in an older format or from an older collection */
+var olderByeRows = [], currentByeRows = [];
+
+/* A copy of the object with old field names changed to new ones (a null new name drops the field), or the same object if it has none of them. */
+function renamedFields(o, renames) {
+  var out = null;
+  Object.keys(renames).forEach(function (oldName) {
+    if (!(oldName in o)) return;
+    out = out || Object.assign({}, o);
+    if (renames[oldName] && !(renames[oldName] in out)) out[renames[oldName]] = out[oldName];
+    delete out[oldName];
+  });
+  return out || o;
+}
+
+/* One saved row (or the ladder record) with today's field names. collection is where it belongs now: "ladder", "pairings", "challenges", "profiles", ... */
+function upgradeStoredRow(collection, row) {
+  var out = OLDER_FIELD_NAMES[collection] ? renamedFields(row, OLDER_FIELD_NAMES[collection]) : row;
+  if (collection === "ladder") {
+    if (out.source === "sheet") out = Object.assign({}, out, { source: "workbook" });
+    if ((out.players || []).some(function (p) { return "immune" in p; })) out = Object.assign({}, out, { players: out.players.map(function (p) { return renamedFields(p, { immune: "earnedImmune" }); }) });
+  } else if (collection === "pastRounds" || collection === "pairings") {
+    var typed = out.manual === true, wasPast = out.imported === true;
+    out = renamedFields(out, { sheetTab: "sourceTab", imported: null, manual: null });
+    if (wasPast && !out.source) out = Object.assign({}, out, { source: typed ? "typed" : "workbook" });
+    if ((out.pairs || []).some(function (g) { return "board" in g || "kind" in g; })) {
+      out = Object.assign({}, out, { pairs: out.pairs.map(function (g) {
+        if (!("board" in g) && !("kind" in g)) return g;
+        var n = renamedFields(g, { board: "pairingNumber", kind: null });
+        var src = g.kind === "imported" ? (typed ? "typed" : "workbook") : g.kind === "repair" ? "repairing" : g.kind;
+        if (src && !n.source) n.source = src;
+        return n;
+      }) });
+    }
+  }
+  return out;
+}
+
+/* Reads one stored row: converts it and remembers it in staleStored when it needs saving in the new format. readFrom is the collection it was
+   read from (different from collection for rows in an older collection). */
+function readStoredRow(collection, readFrom, id, data) {
+  var base = Object.assign({ id: id }, data), row = upgradeStoredRow(collection, base);
+  if (row !== base || readFrom !== collection) (staleStored[readFrom] = staleStored[readFrom] || {})[id] = { collection: collection, id: id, row: row };
+  return row;
+}
+
+/* The saved ladder record (no id inside it), converted. */
+function readLadderRecord(data) {
+  var row = upgradeStoredRow("ladder", data);
+  staleStored.ladder = row !== data ? { current: { collection: "ladder", id: "current", row: row } } : {};
+  return row;
+}
+
+/* The bye requests and immunity revocations come from the collection byesAndRevocations and, until Update Saved Data has been run, the older collection moves. */
+function watchByesAndRevocations() {
+  var merge = function () {
+    var have = {}; currentByeRows.forEach(function (r) { have[r.id] = 1; });
+    byesAndRevocations = currentByeRows.concat(olderByeRows.filter(function (r) { return !have[r.id]; }));
+  };
+  subscribeToCollection("byesAndRevocations", function (rows) { currentByeRows = rows; merge(); });
+  subscribeToCollection("moves", function (rows) { olderByeRows = rows; merge(); }, "byesAndRevocations");
+}
+
+/* Deletes one bye request or revocation from wherever it is saved (the current collection or the older one). */
+async function deleteByeOrRevocation(id) {
+  await db.doc("byesAndRevocations/" + id).delete();
+  if (staleStored.moves && staleStored.moves[id]) await db.doc("moves/" + id).delete();
+}
+
 /* ---------- connect ---------- */
-/* Watches one database collection: each change replaces the matching list through assign(rows), then redraws. */
-function subscribeToCollection(col, assign) {
+/* Watches one database collection: each change replaces the matching list through assign(rows), then redraws.
+   readAs is given for an older collection: its rows are read as belonging to the collection readAs, and errors reading it (it may be gone) are ignored. */
+function subscribeToCollection(col, assign, readAs) {
+  var into = readAs || col;
   return db.collection(col).onSnapshot(function (snap) {
-    assign(snap.docs.map(function (s) { return Object.assign({ id: s.id }, s.data()); }));
+    staleStored[col] = {};
+    assign(snap.docs.map(function (s) { return readStoredRow(into, col, s.id, s.data()); }));
     render();
-  }, function (e) { loadError = e; render(); });
+  }, function (e) { if (!readAs) loadError = e; render(); });
 }

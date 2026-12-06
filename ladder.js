@@ -5,7 +5,7 @@
 function whyCannotChallenge(meP, target, d) {
   var mi = indexOf(meP.id), ti = indexOf(target.id);
   if (d.byeRequests.has(meP.id)) return "You requested a bye this round.";
-  if (ti >= mi || (mi - ti > maxJump() && !isNewPlayer(meP.id))) return "Out of reach.";
+  if (ti >= mi || (mi - ti > challengeReach() && !isNewPlayer(meP.id))) return "Out of reach.";
   if (playedLastRoundTogether(meP.id, target.id)) return "You cannot repeat a pairing until one of you plays a different opponent.";
   var dupe = d.challenges.some(function (c) { return c.challengerId === meP.id && c.targetId === target.id; });
   if (dupe) return "Already challenged";
@@ -15,7 +15,7 @@ function whyCannotChallenge(meP, target, d) {
 /* One player's challenges in the order they ranked them (1st choice first). */
 function choicesOf(challengerId, d) {
   return d.challenges.filter(function (c) { return c.challengerId === challengerId; })
-    .sort(function (a, b) { return (a.pref != null ? a.pref : 1e9) - (b.pref != null ? b.pref : 1e9) || (a.at || 0) - (b.at || 0); });
+    .sort(function (a, b) { return (a.preference != null ? a.preference : 1e9) - (b.preference != null ? b.preference : 1e9) || (a.at || 0) - (b.at || 0); });
 }
 
 /* Removes every challenge the playing-as player has sent this round. */
@@ -49,10 +49,10 @@ function setChoice(targetId, place) {
           await db.collection("challenges").add(Object.assign({
             challengerId: meP.id, challengerName: meP.name, challengerRank: indexOf(meP.id) + 1,
             targetId: t.id, targetName: t.name, targetRank: indexOf(t.id) + 1,
-            round: round(), status: "pending", pref: want, at: Date.now()
+            round: round(), preference: want, at: Date.now()
           }, PLATFORM.writerFields()));
-        } else if (item.pref !== want) {
-          await db.doc("challenges/" + item.id).update({ pref: want });
+        } else if (item.preference !== want) {
+          await db.doc("challenges/" + item.id).update({ preference: want });
         }
       }
     } catch (e) {
@@ -85,7 +85,7 @@ function requestBye() {
   act(async function () {
     requireChallengesOpen();
     if (challengeState().byeRequests.has(playingAsId)) throw new Error("You already requested a bye this round.");
-    await db.collection("moves").add(Object.assign({ type: "bye", playerId: playingAsId, round: round(), at: Date.now() }, PLATFORM.writerFields()));
+    await db.collection("byesAndRevocations").add(Object.assign({ type: "bye", playerId: playingAsId, round: round(), at: Date.now() }, PLATFORM.writerFields()));
   }, "Bye requested. The moderator can see it.");
 }
 
@@ -94,22 +94,22 @@ function cancelByeRequest() {
   act(async function () {
     requireChallengesOpen();
     var id = challengeState().byeRequests.get(playingAsId);
-    if (id) await db.doc("moves/" + id).delete();
+    if (id) await deleteByeOrRevocation(id);
   }, "Bye request cancelled.");
 }
 
-/* Undoes revokeImmunity for the playing-as player by deleting their "revoke" moves. */
+/* Undoes revokeImmunity for the playing-as player by deleting their "revoke" entries. */
 function restoreImmunity() {
   act(async function () {
     requireChallengesOpen();
-    var mine = moves.filter(function (m) { return m.type === "revoke" && m.playerId === playingAsId; });
-    for (var i = 0; i < mine.length; i++) await db.doc("moves/" + mine[i].id).delete();
+    var mine = byesAndRevocations.filter(function (m) { return m.type === "revoke" && m.playerId === playingAsId; });
+    for (var i = 0; i < mine.length; i++) await deleteByeOrRevocation(mine[i].id);
   }, "Immunity restored.");
 }
 
-/* The playing-as player gives up their immunity this round (saved as a "revoke" move). */
+/* The playing-as player gives up their immunity this round (saved as a "revoke" entry). */
 function revokeImmunity() {
-  act(function () { requireChallengesOpen(); return db.collection("moves").add(Object.assign({ type: "revoke", playerId: playingAsId, at: Date.now() }, PLATFORM.writerFields())); }, "Immunity revoked.");
+  act(function () { requireChallengesOpen(); return db.collection("byesAndRevocations").add(Object.assign({ type: "revoke", playerId: playingAsId, at: Date.now() }, PLATFORM.writerFields())); }, "Immunity revoked.");
 }
 
 /* Warning for the selected or logged-in player when they are inactive: strikes so far and when removal would come. */
@@ -188,7 +188,7 @@ function myCard(me, myIndex, d) {
   if (immune) chips.push(chip("Immune", "immune"));
   if (immunityRevoked) chips.push(chip("Immunity revoked", ""));
   if (onBye) chips.push(chip("Bye requested", "bye"));
-  var lowestRankInReach = Math.max(1, myIndex + 1 - maxJump()), highestRankInReach = myIndex;
+  var lowestRankInReach = Math.max(1, myIndex + 1 - challengeReach()), highestRankInReach = myIndex;
   var reach = myIndex === 0 ? "You are at the top. Nobody to challenge."
     : isNewPlayer(me.id) ? "You're new this round, so you can challenge anyone above you (#1 to #" + highestRankInReach + ")."
     : "You can challenge " + (lowestRankInReach === highestRankInReach ? "#" + highestRankInReach : "#" + lowestRankInReach + " to #" + highestRankInReach) + ".";
@@ -229,7 +229,7 @@ function challengeControl(me, myIndex, p, d) {
     challengeOptions.push(h("span", { class: "ladder-reason", text: why }));
     if (myChoiceIndex >= 0) challengeOptions.push(h("button", { class: "link", disabled: busy || !canChangeChallenges(), onclick: function () { setChoice(p.id, 0); } }, "Remove"));
   } else {
-    var choiceCount = isNewPlayer(me.id) ? myIndex : Math.min(maxJump(), myIndex);
+    var choiceCount = isNewPlayer(me.id) ? myIndex : Math.min(challengeReach(), myIndex);
     var opts = [h("option", { value: "0", selected: myChoiceIndex < 0 }, "No challenge")];
     for (var k = 1; k <= choiceCount; k++) opts.push(h("option", { value: String(k), selected: myChoiceIndex + 1 === k }, ordinal(k) + " choice"));
     challengeOptions.push(h("select", { class: "compact-select", id: "pref-" + p.id, "aria-label": "Your choice for " + p.name, disabled: busy || !canChangeChallenges(),
@@ -241,7 +241,7 @@ function challengeControl(me, myIndex, p, d) {
 /* One row of the ladder: rank and rank change, name and chips, and (when in reach) the challenge control.
    me is the playing-as player (or null) and myIndex their 0-based place. */
 function ladderRow(p, i, me, myIndex, d) {
-  var inMyReach = !!me && i < myIndex && (myIndex - i <= maxJump() || isNewPlayer(me.id));
+  var inMyReach = !!me && i < myIndex && (myIndex - i <= challengeReach() || isNewPlayer(me.id));
   var isPlayingAs = !!me && p.id === me.id;
   var chips = [];
   if (isPlayingAs) chips.push(chip("You", "you"));
@@ -259,7 +259,7 @@ function ladderRow(p, i, me, myIndex, d) {
 
 /* The rules paragraph shown above the ladder. Edit the wording here. */
 function ladderRulesText() {
-  return "Challenge anyone up to " + maxJump() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to revoke their immunity). Request a bye if you need to sit out a round.";
+  return "Challenge anyone up to " + challengeReach() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to revoke their immunity). Request a bye if you need to sit out a round.";
 }
 
 /* The Issue Challenges list: heading, rules, cutoff notice and every player's row. */

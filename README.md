@@ -77,6 +77,15 @@ Keep these in mind:
 
 Replace all the page, script and style files listed in section 4 (the site is now split into three pages that share script files, so upload them all) and republish `firestore.rules` (Firestore > Rules). The rules now let everyone read `cards` (moderators still write them) and add a `profiles` collection (player availability and time control). `config.js` is unchanged, so keep your own.
 
+### Moving to the renamed saved data (once)
+
+This version saves some fields and two collections under clearer names: the bye and immunity requests collection `moves` is now `byesAndRevocations`, the moderators list `admins` is now `moderators`, and fields such as a game's `board` and `kind` are now `pairingNumber` and `source`. Data saved before keeps working. To convert it:
+
+1. Republish `firestore.rules` first (Firestore > Rules). The new rules accept both the old and new names, and an email in either `admins` or `moderators` still counts as a moderator, so nobody is locked out.
+2. Upload the new site files.
+3. Sign in as an owner on `moderator.html`, open Export/Restore, and press **Update Saved Data**. A backup file is offered for download first. The button saves every old-format item under the new names, moves the old bye entries into `byesAndRevocations` and the moderators into `moderators`, and then disappears. It is safe to press again.
+4. Later, once it has been done, the old-name support and the `admins` and `moves` blocks in the rules can be deleted.
+
 ## Lichess login and ratings
 
 Players log in with Lichess (OAuth, no secret and no app registration needed) so the page knows which ladder player they are. The page asks for no permissions, only learns the username, and throws the token away. Moderators keep a dropdown to act as any player. Ratings shown next to names are Classical ratings from the public Lichess API, cached in the browser for six hours. A `?` means provisional or none.
