@@ -1,43 +1,47 @@
 /* profiles.js - Player Profiles: the search box, a player's page, record, cards, ranking chart and the profile form. */
 "use strict";
 
-/* The "Find a player" box with its suggestion list. Picking a name opens that player's profile. */
-function profileSearchBox() {
-  var opts = knownPlayers(), active = -1, shown = [], input = null;
-  var list = h("ul", { class: "suggest", role: "listbox", "aria-label": "Matching players" });
+/* A text box with a drop-down of matching players (the kind used to find a player). cfg: inputId, listId, placeholder, options ([{ id, name }]),
+   getText() and setText(value) for the typed text, onPick(option), onNoMatch(text) for Enter on text that matches nobody, optional onEmpty() for Enter
+   on an empty box, optional onType() on every keystroke, and optional mark(option) giving a small note (such as "(withdrawn)") shown after a name. */
+function selectPlayerTextbox(cfg) {
+  var opts = cfg.options, active = -1, shown = [], input = null;
+  var list = h("ul", { class: "suggest", role: "listbox", "aria-label": "Matching players", id: cfg.listId });
   list.hidden = true;
   var matches = function () {
-    var q = profileSearchText.trim().toLowerCase();
+    var q = cfg.getText().trim().toLowerCase();
     var m = opts.filter(function (o) { return !q || o.name.toLowerCase().indexOf(q) >= 0; });
     if (q) m.sort(function (a, b) { return (a.name.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.name.toLowerCase().indexOf(q) === 0 ? 0 : 1); });
     return m;
   };
   var pick = function (o) {
-    profileSearchText = ""; profileSearchMessage = ""; list.hidden = true;
+    cfg.setText(""); list.hidden = true;
     try { if (input) input.blur(); } catch (e) {}
-    openProfile(o.id);
+    cfg.onPick(o);
   };
   var paint = function () {
     list.textContent = "";
     shown.forEach(function (o, k) {
+      var note = cfg.mark ? cfg.mark(o) : null;
       list.appendChild(h("li", { role: "option", class: "suggestion" + (k === active ? " on" : ""), "aria-selected": String(k === active), onmousedown: function (e) { e.preventDefault(); pick(o); } },
-        o.name, indexOf(o.id) < 0 ? h("span", { class: "muted small", text: "  (withdrawn)" }) : null));
+        o.name, note ? h("span", { class: "muted small", text: "  " + note }) : null));
     });
     list.hidden = !shown.length;
   };
-  var refresh = function () { shown = matches(); active = profileSearchText.trim() && shown.length ? 0 : -1; paint(); };
+  var refresh = function () { shown = matches(); active = cfg.getText().trim() && shown.length ? 0 : -1; paint(); };
   var go = function () {
     if (active >= 0 && shown[active]) { pick(shown[active]); return; }
-    var q = profileSearchText.trim().toLowerCase(); if (!q) return;
+    var q = cfg.getText().trim().toLowerCase();
+    if (!q) { if (cfg.onEmpty) cfg.onEmpty(); return; }
     var m = opts.find(function (o) { return o.name.toLowerCase() === q; });
     if (m) { pick(m); return; }
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
-    profileSearchMessage = "No player matches \"" + profileSearchText.trim() + "\". Pick a name from the list."; render();
+    cfg.onNoMatch(cfg.getText().trim());
   };
-  input = h("input", { id: "prof-search", type: "text", autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-controls": "prof-list", placeholder: "Start typing a name", value: profileSearchText,
+  input = h("input", { id: cfg.inputId, type: "text", autocomplete: "off", role: "combobox", "aria-expanded": "false", "aria-controls": cfg.listId, placeholder: cfg.placeholder, value: cfg.getText(),
     onfocus: refresh,
     onblur: function () { list.hidden = true; },
-    oninput: function (e) { profileSearchText = e.target.value; profileSearchMessage = ""; refresh(); },
+    oninput: function (e) { cfg.setText(e.target.value); if (cfg.onType) cfg.onType(); refresh(); },
     onkeydown: function (e) {
       if (e.key === "ArrowDown") { e.preventDefault(); if (!shown.length) refresh(); active = Math.min(active + 1, shown.length - 1); paint(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(active - 1, 0); paint(); }
@@ -48,31 +52,24 @@ function profileSearchBox() {
       else if (e.key === "Enter") { e.preventDefault(); go(); }
       else if (e.key === "Escape") { list.hidden = true; }
     } });
-  list.id = "prof-list";
+  return h("div", { class: "combo" }, input, list);
+}
+
+/* The "Find a player" box with its suggestion list. Picking a name opens that player's profile. */
+function profileSearchBox() {
+  var combo = selectPlayerTextbox({ inputId: "prof-search", listId: "prof-list", placeholder: "Start typing a name", options: knownPlayers(),
+    getText: function () { return profileSearchText; }, setText: function (v) { profileSearchText = v; },
+    onType: function () { profileSearchMessage = ""; },
+    onPick: function (o) { profileSearchMessage = ""; openProfile(o.id); },
+    onNoMatch: function (q) { profileSearchMessage = "No player matches \"" + q + "\". Pick a name from the list."; render(); },
+    mark: function (o) { return indexOf(o.id) < 0 ? "(withdrawn)" : null; } });
   return h("section", { class: "panel profile-search" },
-    h("label", { class: "field", for: "prof-search" }, "Find a player", h("div", { class: "combo" }, input, list)),
+    h("label", { class: "field", for: "prof-search" }, "Find a player", combo),
     profileSearchMessage ? h("p", { class: "small warn-text", text: profileSearchMessage }) : null);
 }
 
 /* True for the player themselves, or a moderator in Moderator view. This only controls what is shown; the database rules allow any signed-in player to write profiles. */
 function canEditProfile(id) { return !!id && (viewingAsModerator || playingAsId === id); }
-
-/* Every game a player has been in, oldest round first, as { round, white, opp, oppName, res, forfeit, link }. res is W, L, D (draw), N (no-fault forfeit) or null (no result yet). */
-function gamesOfPlayer(id) {
-  var out = [];
-  pairingsDocs.slice().sort(function (a, b) { return a.round - b.round; }).forEach(function (doc) {
-    (doc.pairs || []).forEach(function (g) {
-      if (g.blackId !== id && g.whiteId !== id) return;
-      var white = g.whiteId === id, k = readResult(g.result), res = null;
-      if (k.kind === "win") res = white ? "W" : "L";
-      else if (k.kind === "loss") res = white ? "L" : "W";
-      else if (k.kind === "draw") res = "D";
-      else if (k.kind === "noFault") res = "N";
-      out.push({ round: doc.round, white: white, opp: white ? g.blackId : g.whiteId, oppName: white ? g.blackName : g.whiteName, res: res, forfeit: k.forfeit, link: g.link || "" });
-    });
-  });
-  return out;
-}
 
 /* A saved start date (YYYY-MM-DD) as a readable date, or null. */
 function formatStartDate(iso) {
@@ -149,32 +146,6 @@ function profileGameList(games) {
   }));
 }
 
-/* A player's record worked out from their games: wins, draws and losses (overall, as White and as Black), the longest win streak,
-   the opponent played and beaten most, and how many rounds they have played. Games with no result yet are left out. */
-function profileRecordSummary(games) {
-  var decidedGames = games.filter(function (g) { return g.res === "W" || g.res === "D" || g.res === "L"; });
-  var recordOf = function (list) {
-    return { w: list.filter(function (g) { return g.res === "W"; }).length, d: list.filter(function (g) { return g.res === "D"; }).length, l: list.filter(function (g) { return g.res === "L"; }).length };
-  };
-  var streak = 0, bestStreak = 0;
-  decidedGames.forEach(function (g) { if (g.res === "W") { streak++; if (streak > bestStreak) bestStreak = streak; } else streak = 0; });
-  var mostOften = function (list) {
-    var byOpponent = {};
-    list.forEach(function (g) { var o = byOpponent[g.opp] || (byOpponent[g.opp] = { id: g.opp, name: g.oppName, n: 0, last: 0 }); o.n++; o.last = g.round; });
-    return Object.keys(byOpponent).map(function (k) { return byOpponent[k]; }).sort(function (a, b) { return b.n - a.n || b.last - a.last; })[0] || null;
-  };
-  return {
-    decided: decidedGames.length,
-    total: recordOf(decidedGames),
-    asWhite: recordOf(decidedGames.filter(function (g) { return g.white; })),
-    asBlack: recordOf(decidedGames.filter(function (g) { return !g.white; })),
-    bestStreak: bestStreak,
-    mostPlayed: mostOften(decidedGames),
-    mostBeaten: mostOften(decidedGames.filter(function (g) { return g.res === "W"; })),
-    roundsPlayed: decidedGames.filter(function (g) { return !g.forfeit || g.res === "W"; }).length
-  };
-}
-
 /* The first box of a profile: name, Lichess link, ladder place, and the availability and time control (editable by the player or a moderator). */
 function profileHeaderSection(p, i, onLadder, id) {
   var prof = savedProfile(id) || {}, canEdit = canEditProfile(id);
@@ -194,22 +165,28 @@ function profileHeaderSection(p, i, onLadder, id) {
     canEdit ? h("div", { class: "row" }, h("button", { disabled: busy, onclick: saveProfile }, "Save")) : null);
 }
 
-/* The Record box: when they joined, rounds played, wins/draws/losses overall and by colour, streak, most played and most beaten. */
+/* The "Wins, Draws, Losses" tiles: total, as White (challenger) and as Black (challenged), each with its win rate. summary is from profileRecordSummary. */
+function profileWdlTiles(summary) {
+  var wdl = function (r) { return r.w + "-" + r.d + "-" + r.l; };
+  return h("div", { class: "subsec" },
+    h("h3", { text: "Wins, Draws, Losses" }),
+    h("div", { class: "tiles three" },
+      statTile("Total", wdl(summary.total), "Win rate " + percentText(summary.total.w, summary.decided)),
+      statTile("As white (challenger)", wdl(summary.asWhite), "Win rate " + percentText(summary.asWhite.w, summary.asWhite.w + summary.asWhite.d + summary.asWhite.l)),
+      statTile("As black (challenged)", wdl(summary.asBlack), "Win rate " + percentText(summary.asBlack.w, summary.asBlack.w + summary.asBlack.d + summary.asBlack.l))));
+}
+
+/* The Record box: when they joined, rounds played, current win streak, wins/draws/losses overall and by colour, longest win streak, most played and most beaten. */
 function profileRecordSection(id, onLadder, games, summary, firstRound) {
   var joined = formatStartDate((savedProfile(id) || {}).startDate);
-  var wdl = function (r) { return r.w + "-" + r.d + "-" + r.l; };
   return h("section", { class: "panel" },
     h("h2", { text: "Record" }),
     h("div", { class: "tiles" },
       statTile("On the ladder since", joined || (firstRound ? "Round " + firstRound : "Unknown"), joined ? (firstRound ? "First seen in round " + firstRound : null) : (firstRound ? "Start date not set" : null)),
-      statTile("Rounds played", String(summary.roundsPlayed), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null))),
+      statTile("Rounds played", String(summary.roundsPlayed), (!onLadder && games.length ? "Last game in round " + Math.max.apply(null, games.map(function (g) { return g.round; })) : null)),
+      statTile("Current win streak", summary.currentStreak + (summary.currentStreak === 1 ? " game" : " games"), null)),
     summary.decided ? h("div", { style: "display:flex;flex-direction:column;gap:22px" },
-      h("div", { class: "subsec" },
-        h("h3", { text: "Wins, Draws, Losses" }),
-        h("div", { class: "tiles three" },
-          statTile("Total", wdl(summary.total), "Win rate " + percentText(summary.total.w, summary.decided)),
-          statTile("As white (challenger)", wdl(summary.asWhite), "Win rate " + percentText(summary.asWhite.w, summary.asWhite.w + summary.asWhite.d + summary.asWhite.l)),
-          statTile("As black (challenged)", wdl(summary.asBlack), "Win rate " + percentText(summary.asBlack.w, summary.asBlack.w + summary.asBlack.d + summary.asBlack.l)))),
+      profileWdlTiles(summary),
       h("div", { class: "subsec plain" },
         h("div", { class: "tiles three" },
           statTile("Longest win streak", summary.bestStreak + (summary.bestStreak === 1 ? " game" : " games"), null),
@@ -240,8 +217,23 @@ function profileRankingsSection(id, i, onLadder, points) {
 }
 
 /* The Games box: every game, newest first. */
-function profileGamesSection(games) {
-  return h("section", { class: "panel" }, h("h2", { text: "Games" }), profileGameList(games));
+function profileGamesSection(games, id) {
+  if (opponentFilter && opponentFilter.forId !== id) { opponentFilter = null; opponentFilterText = ""; }
+  var seen = {}, opponents = [];
+  games.forEach(function (g) { if (!seen[g.opp]) { seen[g.opp] = true; opponents.push({ id: g.opp, name: g.oppName || knownPlayerName(g.opp) || g.opp }); } });
+  var combo = selectPlayerTextbox({ inputId: "opp-filter", listId: "opp-list", placeholder: "Start typing a name", options: opponents,
+    getText: function () { return opponentFilterText; }, setText: function (v) { opponentFilterText = v; },
+    onPick: function (o) { opponentFilter = { forId: id, id: o.id, name: o.name }; opponentFilterText = o.name; render(); },
+    onNoMatch: function (q) { toast("This player has no games against \"" + q + "\"."); },
+    onEmpty: function () { if (opponentFilter) { opponentFilter = null; render(); } } });
+  var clear = opponentFilter ? h("button", { class: "ghost", onclick: function () { opponentFilter = null; opponentFilterText = ""; render(); } }, "Clear") : null;
+  var shown = opponentFilter ? games.filter(function (g) { return g.opp === opponentFilter.id; }) : games;
+  var sm = opponentFilter ? profileRecordSummary(shown) : null;
+  return h("section", { class: "panel" },
+    h("div", { class: "games-head" }, h("h2", { text: "Games" }),
+      h("div", { class: "games-filter" }, h("label", { for: "opp-filter", text: "Show games against" }), combo, clear)),
+    sm ? (sm.decided ? profileWdlTiles(sm) : h("p", { class: "small muted", text: "No finished games against " + opponentFilter.name + " yet." })) : null,
+    profileGameList(shown));
 }
 
 /* The Cards box: the player's yellow and red cards, with expired yellow cards marked. */
@@ -270,7 +262,7 @@ function profileView(d) {
     profileHeaderSection(p, i, onLadder, id),
     profileRecordSection(id, onLadder, games, summary, points.length ? points[0].round : null),
     profileRankingsSection(id, i, onLadder, points),
-    profileGamesSection(games),
+    profileGamesSection(games, id),
     profileCardsSection(id)
   ]);
 }

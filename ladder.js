@@ -179,7 +179,7 @@ function myChoicesLine(me, d) {
     h("button", { class: "ghost", disabled: busy || !canChangeChallenges(), onclick: clearMyChallenges }, "Clear all challenges"));
 }
 
-/* The playing-as player's card: rank, name, chips, which ranks they can challenge, their ranked choices, and the bye and immunity boxes.
+/* The playing-as player's card: rank, name, chips, their ranked choices, and the bye and immunity boxes.
    myIndex is their 0-based place on the ladder. */
 function myCard(me, myIndex, d) {
   var immune = isImmune(me, d), onBye = d.byeRequests.has(me.id);
@@ -188,10 +188,6 @@ function myCard(me, myIndex, d) {
   if (immune) chips.push(chip("Immune", "immune"));
   if (immunityRevoked) chips.push(chip("Immunity revoked", ""));
   if (onBye) chips.push(chip("Bye requested", "bye"));
-  var lowestRankInReach = Math.max(1, myIndex + 1 - challengeReach()), highestRankInReach = myIndex;
-  var reach = myIndex === 0 ? "You are at the top. Nobody to challenge."
-    : isNewPlayer(me.id) ? "You're new this round, so you can challenge anyone above you (#1 to #" + highestRankInReach + ")."
-    : "You can challenge " + (lowestRankInReach === highestRankInReach ? "#" + highestRankInReach : "#" + lowestRankInReach + " to #" + highestRankInReach) + ".";
 
   var playerByeOptions = byeAction(onBye);
   var playerActionOptions = [playerByeOptions];
@@ -201,8 +197,7 @@ function myCard(me, myIndex, d) {
   return h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:14px" },
     h("div", { class: "me-head" },
       h("div", { class: "big-rank num", text: "#" + (myIndex + 1) }),
-      h("div", { style: "min-width:0" }, h("div", { class: "me-name", text: me.name }), chips.length ? h("div", { class: "chips" }, chips) : null,
-        h("div", { class: "small muted", text: reach }))),
+      h("div", { style: "min-width:0" }, h("div", { class: "me-name", text: me.name }), chips.length ? h("div", { class: "chips" }, chips) : null)),
     myChoicesLine(me, d),
     h("div", { class: "action-list" }, playerActionOptions));
 }
@@ -262,16 +257,32 @@ function ladderRulesText() {
   return "Challenge anyone up to " + challengeReach() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to revoke their immunity). Request a bye if you need to sit out a round.";
 }
 
-/* The Issue Challenges list: heading, rules, cutoff notice and every player's row. */
+/* Why the playing-as player has nobody they can challenge right now, in plain words, or null when at least one challenge is open to them. */
+function noChallengesMessage(me, myIndex, d) {
+  if (myIndex === 0) return "You are at the top of the ladder, so there is nobody to challenge.";
+  if (d.byeRequests.has(me.id)) return "You requested a bye this round, so you can't challenge anyone.";
+  var ps = players();
+  var open = ps.some(function (p, i) {
+    if (i >= myIndex || !(myIndex - i <= challengeReach() || isNewPlayer(me.id))) return false;
+    var chosen = choicesOf(me.id, d).some(function (c) { return c.targetId === p.id; });
+    return (chosen && !playedLastRoundTogether(me.id, p.id)) || !whyCannotChallenge(me, p, d);
+  });
+  return open ? null : "You have no valid challenges this round.";
+}
+
+/* The Issue Challenges list: the rules, cutoff notice and help text, then a block headed "The Ladder" holding every player's row
+   (and, just under the header, a note when the playing-as player has no valid challenges). */
 function ladderList(d) {
   var ps = players(), myIndex = indexOf(playingAsId), me = myIndex >= 0 ? ps[myIndex] : null;
   var items = ps.map(function (p, i) { return ladderRow(p, i, me, myIndex, d); });
-  return h("section", { "aria-label": "Ladder" },
-    h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:10px" },
-      h("p", { class: "rules", text: ladderRulesText() }),
+  var none = me ? noChallengesMessage(me, myIndex, d) : null;
+  return h("section", { "aria-label": "Ladder", style: "display:flex;flex-direction:column;gap:10px" },
+    h("p", { class: "rules", text: ladderRulesText() }),
+    challengeCutoffNotice(),
+    me ? h("p", { class: "small muted", text: "Shaded rows are players you can challenge. Rank your choices: 1st choice is who you most want to play. Pairing tries your 1st choice first, then works down." }) : null,
+    h("div", { class: "panel", style: "gap:10px" },
       h("h2", {}, "The Ladder", h("span", { class: "muted small num", text: ps.length + " players" })),
-      challengeCutoffNotice(),
-      me ? h("p", { class: "small muted", text: "Shaded rows are players you can challenge. Rank your choices: 1st choice is who you most want to play. Pairing tries your 1st choice first, then works down." }) : null,
+      none ? h("p", { class: "small", text: none }) : null,
       h("ol", { class: "ladder", style: "list-style:none" }, items)));
 }
 

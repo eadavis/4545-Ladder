@@ -84,3 +84,7 @@ Players log in with Lichess (OAuth, no secret and no app registration needed) so
 Ladder names must match Lichess usernames. The page remembers the login in the browser, so players log in once per device. This identifies players in the page, but the Firestore rules are still trust-based: someone who bypasses the page could still write entries. Locking writes to verified players would need a small server (for example a Cloud Function) that checks the Lichess login and issues Firebase sign-in tokens.
 
 Usernames are checked against Lichess whenever a moderator adds a player, loads a ladder from a pasted list or file, or imports it from the workbook. If any name isn't a valid, open Lichess account, nothing is imported and the message lists which names failed. Names are saved with Lichess's own capitalisation.
+
+## Build kit
+
+`tools/` holds the scripts and tests that build the single-file Claude Artifact and the Ladder Code Guide from these files. See `tools/README.md`. GitHub Pages does not need it.

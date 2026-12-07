@@ -431,8 +431,7 @@ function pairingsAndResultsSection() {
   var saved = pairingsDocs.find(function (x) { return x.round === round(); });
   if (!saved) return h("p", { class: "small muted", text: "No pairings are saved for this round yet. Use Run Pairings, then save a set." });
   var pairs = saved.pairs || [];
-  var kids = [h("h3", { text: "Pairings and results" }),
-    pairs.length ? h("ol", { class: "feed" }, pairs.map(function (p, i) { return pairingRow(p, i, true); }))
+  var kids = [pairs.length ? h("ol", { class: "feed" }, pairs.map(function (p, i) { return pairingRow(p, i, true); }))
       : h("p", { class: "muted", text: "No games in the saved pairings." }),
     pairs.length ? h("p", { class: "small muted", text: "White is the challenger. Enter the game link first, then the result. Results of 1-0, 0-1 and 0.5-0.5 need a link." }) : null];
   if (saved.byes && saved.byes.length) kids.push(h("p", { class: "small muted", text: "On a bye: " + saved.byes.map(playerNameById).join(", ") + "." }));
@@ -1591,17 +1590,30 @@ function runPairingsSection(d) {
     pairingAttempts.forEach(function (att, i) { kids.push(attemptSection(att, saved, i === pairingAttempts.length - 1)); });
     return h("div", { class: "stack" }, kids);
   }
-  if (saved) kids.push(h("p", { class: "small muted", text: "Pairings are saved for this round. They and their results are in the Round " + round() + " section above." }));
+  if (saved) kids.push(h("p", { class: "small muted", text: "Pairings are saved for this round. They and their results are in the Round " + round() + " tab above." }));
   return h("div", { class: "stack" }, kids);
 }
 
-/* One collapsible section of Moderator Tools (the "Round" one is always open). */
-function moderatorSection(key, title, kids) {
-  if (key === "round") return h("div", { class: "moderator-section" }, h("div", { class: "section-title", text: title }), h("div", { class: "section-body" }, kids));
-  var open = openSections.has(key) || (key === "workbook" && !ladder);
-  return h("details", { class: "moderator-section", open: open, ontoggle: function (e) { if (e.target.open) openSections.add(key); else openSections.delete(key); } },
-    h("summary", { text: title }), h("div", { class: "section-body" }, kids));
+/* The link for one Moderator Tools section: #players on moderator.html, #tools-players inside the artifact. */
+function moderatorSubtabHash(key) { return "#" + (PAGE === "all" ? "tools-" : "") + key; }
+
+/* The sections of Moderator Tools that exist right now, as [key, title], in order. Before a ladder exists only the Starting Workbook, Export/Restore
+   and (on the site) Moderators sections have anything in them. */
+function moderatorSubtabList() {
+  var all = [["current-round", "Current Round"], ["players", "Add/Remove a Player"], ["inactive", "Inactive Players"], ["pairings", "Run Pairings"],
+    ["cards", "Yellow and Red Cards"], ["past-rounds", "Past Rounds"], ["workbook", "Starting Workbook"], ["export", "Export/Restore"]]
+    .concat(PLATFORM.extraModeratorSections().map(function (x) { return [x[0], x[1]]; }));
+  return all.filter(function (x) { return ladder || x[0] === "workbook" || x[0] === "export" || x[0] === "moderators"; });
 }
+
+/* Reads #current-round, #players ... (#tools-current-round, #tools-players ... in the artifact) from the page address. */
+function moderatorTargetFromHash(hash) {
+  if (PAGE !== "all" && PAGE !== "moderator") return null;
+  var m = /^#(?:tools-)?([a-z-]+)$/.exec(hash); if (!m || (PAGE === "all") !== /^#tools-/.test(hash)) return null;
+  return MODERATOR_SUBTAB_KEYS.indexOf(m[1]) >= 0 ? { tab: "org", sub: m[1] } : null;
+}
+var MODERATOR_SUBTAB_KEYS = ["current-round", "players", "inactive", "pairings", "cards", "past-rounds", "workbook", "export", "moderators"];
+HASH_READERS.push(moderatorTargetFromHash);
 
 /* Moderator Tools, block 1: the Starting Workbook section (choose the file, import Player Info, import the ladder). */
 function startingWorkbookBlocks() {
@@ -1652,10 +1664,11 @@ function ladderFileImportBlock() {
     rowsInfo);
 }
 
-/* Moderator Tools, block 3: the "Round N" section: Start Next Round, Clear All Challenges, Challenge Reach, the cutoff and game deadline editors, and the pairings and results section. */
-function currentRoundToolsBlock(d) {
+/* Moderator Tools, block 3: the Current Round section, as three separate blocks (panels): Round N (Start Next Round, Clear All Challenges, Challenge Reach),
+   Challenge and Scheduling Deadlines (the cutoff and game deadline editors), and Pairings and Results. */
+function currentRoundBlocks(d) {
   var sd = reachDraft || { challengeReach: challengeReach() };
-  return h("div", { class: "stack" },
+  var roundActions = h("div", { class: "stack" },
     confirmKey === "round"
       ? h("div", { class: "stack" }, nextRoundCutoffField(), confirmBox((function () {
           var sv = pairingsDocs.find(function (x) { return x.round === round(); });
@@ -1677,13 +1690,15 @@ function currentRoundToolsBlock(d) {
             h("div", { class: "small muted", text: "Currently at " + (players().length ? Math.min(100, Math.round(challengeReach() / players().length * 100)) : 0) + "% of the " + players().length + " players on the ladder." }),
             h("div", { style: "display:flex;gap:8px;align-items:center" },
               h("input", { id: "set-jump", type: "number", min: "1", value: sd.challengeReach, style: "width:6em;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px", oninput: function (e) { reachDraft = { challengeReach: e.target.value }; } }),
-              h("button", { class: "ghost", disabled: busy, onclick: saveChallengeReach }, "Save")))),
-    challengeCutoffEditor(),
-    pairingsAndResultsSection());
+              h("button", { class: "ghost", disabled: busy, onclick: saveChallengeReach }, "Save")))));
+  return [
+    h("section", { class: "panel", "aria-label": "Round " + round() }, h("h2", { text: "Round " + round() }), roundActions),
+    h("section", { class: "panel", "aria-label": "Challenge and Scheduling Deadlines" }, h("h2", { text: "Challenge and Scheduling Deadlines" }), challengeCutoffEditor()),
+    h("section", { class: "panel", "aria-label": "Pairings and Results" }, h("h2", { text: "Pairings and Results" }), pairingsAndResultsSection())];
 }
 
-/* The whole Moderator Tools tab: a list of collapsible sections, each built by one of the functions above or elsewhere.
-   Before a ladder exists only the Starting Workbook and Export/Restore sections have anything in them. */
+/* The whole Moderator Tools tab, as a list of blocks: the top block (warnings and the row of subtabs), then the chosen section in its own block (Current Round is three).
+   The sections are built by the functions above or elsewhere. Before a ladder exists the Starting Workbook section opens first. */
 function moderatorToolsView(d) {
   var parts = [h("h2", { text: "Moderator Tools" })];
   var secs = {};
@@ -1698,18 +1713,19 @@ function moderatorToolsView(d) {
   PLATFORM.extraModeratorSections().forEach(function (x) { put(x[0], x[2]); });
 
   if (ladder) {
-    put("addplayer", addRemovePlayerSection());
+    put("players", addRemovePlayerSection());
     put("inactive", inactiveSection(d));
     put("pairings", runPairingsSection(d));
     put("cards", cardsSection());
-    put("past", pastRoundsToolsSection());
-    put("round", currentRoundToolsBlock(d));
+    put("past-rounds", pastRoundsToolsSection());
+    secs["current-round"] = currentRoundBlocks(d);
   }
-  [["round", "Round " + round()], ["addplayer", "Add/Remove a Player"], ["inactive", "Inactive Players"], ["pairings", "Run Pairings"], ["cards", "Yellow and Red Cards"],
-   ["past", "Past Rounds"], ["workbook", "Starting Workbook"], ["export", "Export/Restore"]].concat(PLATFORM.extraModeratorSections().map(function (x) { return [x[0], x[1]]; })).forEach(function (x) {
-    if (secs[x[0]]) parts.push(moderatorSection(x[0], x[1], secs[x[0]]));
-  });
-  return h("section", { class: "panel", "aria-label": "Moderator Tools" }, parts);
+  var list = moderatorSubtabList();
+  var cur = currentSubtab("org", list, ladder ? "current-round" : "workbook");
+  parts.push(subtabControl("org", list, cur, moderatorSubtabHash, "Moderator Tools sections"));
+  var top = h("section", { class: "panel", "aria-label": "Moderator Tools" }, parts);
+  var body = cur === "current-round" ? secs[cur] : [h("section", { class: "panel", "aria-label": (list.filter(function (x) { return x[0] === cur; })[0] || [0, "Moderator Tools"])[1] }, secs[cur] || [])];
+  return [top].concat(body);
 }
 
 /* Shown instead of the tools to anyone who is not (or is not currently viewing as) a moderator. */
@@ -1719,4 +1735,4 @@ function moderatorsOnlyPanel() {
     h("a", { href: tabUrl("pairings") }, "Back to the ladder"));
 }
 
-TAB_VIEWS.org = function (d) { return viewingAsModerator ? [moderatorToolsView(d)] : [moderatorsOnlyPanel()]; };
+TAB_VIEWS.org = function (d) { return viewingAsModerator ? moderatorToolsView(d) : [moderatorsOnlyPanel()]; };

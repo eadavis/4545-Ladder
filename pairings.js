@@ -30,7 +30,7 @@ function gameForPlayer(games, id) {
 function yourGameLine(doc) {
   if (!playingAsId || indexOf(playingAsId) < 0) return null;
   var mine = gameForPlayer((doc && doc.pairs) || [], playingAsId);
-  var st = "margin:0 0 12px;font-weight:600";
+  var st = "margin:0 0 12px;font-weight:600;font-size:1.4em;line-height:1.3";
   if (mine) return h("p", { style: st }, "You are playing " + (mine.white ? "White" : "Black") + " against ", profileLink(mine.opponentId, mine.opponentName), ".");
   if (((doc && doc.byes) || []).indexOf(playingAsId) >= 0) return h("p", { style: st, text: "You are taking a bye this round." });
   return null;

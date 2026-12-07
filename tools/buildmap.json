@@ -1,0 +1,36 @@
+{
+ "artifact": [
+  "shared.js",
+  "platform-artifact.js",
+  "ladder.js",
+  "pairings.js",
+  "stats.js",
+  "rounds.js",
+  "profiles.js",
+  "moderator.js",
+  "boot.js"
+ ],
+ "site": {
+  "index": [
+   "shared.js",
+   "platform-site.js",
+   "ladder.js",
+   "pairings.js",
+   "stats.js",
+   "rounds.js",
+   "boot.js"
+  ],
+  "profile": [
+   "shared.js",
+   "platform-site.js",
+   "profiles.js",
+   "boot.js"
+  ],
+  "moderator": [
+   "shared.js",
+   "platform-site.js",
+   "moderator.js",
+   "boot.js"
+  ]
+ }
+}

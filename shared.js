@@ -44,9 +44,9 @@ var loadingIsSlow = false, dbMissing = false, loadError = null;
 
 /* Profiles and Past Rounds screens: the "Find a player" text and message, which round sections are open on the Past Rounds tab
    (and which stats/records boxes), the round to scroll to after a link, and the player-name lookup (rebuilt when the data changes). */
-var profileSearchText = "", profileSearchMessage = "";
+var profileSearchText = "", profileSearchMessage = "", opponentFilter = null, opponentFilterText = "";
 
-var openRoundSections = new Set(), pastStatsOpen = new Set(), recordsOpen = false, scrollRoundTo = null;
+var pastRoundPick = null, crosstablePair = null, statsRoundPick = null, includeFormerPlayers = true;
 
 var knownNamesCache = null;
 
@@ -73,7 +73,7 @@ var toastTimer = null;
 var pairingAttempts = [], lastAttemptNumber = 0, chosenOpponent = {};
 
 /* Open or closed sections, and the profile being viewed. */
-var openSections = new Set(), openModeratorRounds = new Set();
+var subtabNow = {}, openModeratorRounds = new Set();
 
 var profileId = null, profileDraft = null;
 
@@ -414,6 +414,55 @@ function biggestJumps() {
   return Object.keys(best).map(function (k) { return best[k]; }).sort(function (a, b) { return b.jumpDistance - a.jumpDistance || a.fromRound - b.fromRound || a.name.localeCompare(b.name); });
 }
 
+/* Every game a player has been in, oldest round first, as { round, white, opp, oppName, res, forfeit, link }. res is W, L, D (draw), N (no-fault forfeit) or null (no result yet). */
+function gamesOfPlayer(id) {
+  var out = [];
+  pairingsDocs.slice().sort(function (a, b) { return a.round - b.round; }).forEach(function (doc) {
+    (doc.pairs || []).forEach(function (g) {
+      if (g.blackId !== id && g.whiteId !== id) return;
+      var white = g.whiteId === id, k = readResult(g.result), res = null;
+      if (k.kind === "win") res = white ? "W" : "L";
+      else if (k.kind === "loss") res = white ? "L" : "W";
+      else if (k.kind === "draw") res = "D";
+      else if (k.kind === "noFault") res = "N";
+      out.push({ round: doc.round, white: white, opp: white ? g.blackId : g.whiteId, oppName: white ? g.blackName : g.whiteName, res: res, forfeit: k.forfeit, link: g.link || "" });
+    });
+  });
+  return out;
+}
+
+/* A player's record worked out from their games: wins, draws and losses (overall, as White and as Black), the longest and current win streaks (and the rounds of each longest run),
+   the opponent played and beaten most, and how many rounds they have played. Games with no result yet are left out. */
+function profileRecordSummary(games) {
+  var decidedGames = games.filter(function (g) { return g.res === "W" || g.res === "D" || g.res === "L"; });
+  var recordOf = function (list) {
+    return { w: list.filter(function (g) { return g.res === "W"; }).length, d: list.filter(function (g) { return g.res === "D"; }).length, l: list.filter(function (g) { return g.res === "L"; }).length };
+  };
+  var streak = 0, bestStreak = 0, run = [], bestStreakRuns = [];
+  var closeRun = function () { if (run.length && run.length === bestStreak) bestStreakRuns.push(run); run = []; };
+  decidedGames.forEach(function (g) {
+    if (g.res === "W") { streak++; run.push(g.round); if (streak > bestStreak) { bestStreak = streak; bestStreakRuns = []; } } else { closeRun(); streak = 0; }
+  });
+  closeRun();
+  var mostOften = function (list) {
+    var byOpponent = {};
+    list.forEach(function (g) { var o = byOpponent[g.opp] || (byOpponent[g.opp] = { id: g.opp, name: g.oppName, n: 0, last: 0 }); o.n++; o.last = g.round; });
+    return Object.keys(byOpponent).map(function (k) { return byOpponent[k]; }).sort(function (a, b) { return b.n - a.n || b.last - a.last; })[0] || null;
+  };
+  return {
+    decided: decidedGames.length,
+    total: recordOf(decidedGames),
+    asWhite: recordOf(decidedGames.filter(function (g) { return g.white; })),
+    asBlack: recordOf(decidedGames.filter(function (g) { return !g.white; })),
+    bestStreak: bestStreak,
+    bestStreakRuns: bestStreakRuns,
+    currentStreak: streak,
+    mostPlayed: mostOften(decidedGames),
+    mostBeaten: mostOften(decidedGames.filter(function (g) { return g.res === "W"; })),
+    roundsPlayed: decidedGames.filter(function (g) { return !g.forfeit || g.res === "W"; }).length
+  };
+}
+
 /* ---------- cards ---------- */
 /* How many rounds a yellow card lasts unless the moderator changes it (Moderator Tools, Yellow and Red Cards). */
 var DEFAULT_YELLOW_CARD_ROUNDS = 6;
@@ -436,11 +485,11 @@ function playerIdFromUsername(n) { return String(n).trim().toLowerCase().replace
 /* ---------- pages ---------- */
 /* PAGE says which page is open. The page sets it before any script loads:
      "all"        the Claude artifact: every tab in one page (addresses look like #profile-<id> and #round-<n>)
-     "index"      the GitHub site's main page: Issue Challenges or Current Pairings, Podium Stats, Biggest Jump, Past Rounds (#round-<n>, #stats ...)
+     "index"      the GitHub site's main page: Issue Challenges or Current Pairings, Stats (#stats, #stats-podium, #stats-jump), Past Rounds (#round-<n>)
      "profile"    Player Profiles, at profile.html#<player id or Lichess username>
      "moderator"  Moderator Tools, at moderator.html
    Each page loads only the script files for its own tabs, so a tab that lives on another page is a link to that page. */
-var TAB_PAGE = { pairings: "index", ladder: "index", stats: "index", jump: "index", rounds: "index", me: "profile", org: "moderator" };
+var TAB_PAGE = { pairings: "index", ladder: "index", stats: "index", rounds: "index", me: "profile", org: "moderator" };
 var PAGE_FILE = { index: "index.html", profile: "profile.html", moderator: "moderator.html" };
 /* What each tab shows: tab key -> function (d, curSaved) that returns a list of elements. Every page's script files register the tabs they carry.
    "profile" is an open player's profile (it is not a tab of its own). */
@@ -492,23 +541,54 @@ function openProfile(id) {
 
 /* The round number in the page address (#round-<n>), or null. */
 function roundFromHash() { if (PAGE !== "all" && PAGE !== "index") return null; var m = /^#round-(\d+)$/.exec(location.hash || ""); return m ? Number(m[1]) : null; }
-/* The tab named in the page address on index.html (#stats, #jump, #rounds, #ladder or #pairings), or null. */
-function tabFromHash() { if (PAGE !== "index") return null; var m = /^#(pairings|ladder|stats|jump|rounds)$/.exec(location.hash || ""); return m ? m[1] : null; }
+/* Page-address readers, one per tab that has its own hashes. Each takes the hash (such as "#stats-jump") and returns { tab, sub, apply } (apply is optional: it sets any more state the link names), or null when
+   the hash is not one of its own. stats.js and moderator.js register theirs; tabTargetFromHash asks each in turn. */
+var HASH_READERS = [];
 
-/* Opens the Past Rounds tab with one round expanded and scrolls to it. */
-function openRound(R) {
-  if (PAGE === "profile" || PAGE === "moderator") { location.href = roundHref(R); return; }
-  profileId = null; profileDraft = null; currentTab = "rounds"; openRoundSections.add(R); scrollRoundTo = R;
-  try { location.hash = "round-" + R; } catch (e) {}
-  render();
-  setTimeout(scrollToRound, 60);
+/* The tab (and subtab) named in the page address: index.html#pairings, #ladder and #rounds, plus whatever the registered readers recognise. */
+function tabTargetFromHash() {
+  var hash = location.hash || "";
+  if (PAGE === "index") { var m = /^#(pairings|ladder|rounds)$/.exec(hash); if (m) return { tab: m[1], sub: null }; }
+  for (var i = 0; i < HASH_READERS.length; i++) { var t = HASH_READERS[i](hash); if (t) return t; }
+  return null;
 }
 
-/* Scrolls to the round opened by openRound, once it is on the page. */
-function scrollToRound() {
-  if (scrollRoundTo == null) return;
-  var el = document.getElementById("round-" + scrollRoundTo);
-  if (el) { try { el.scrollIntoView({ block: "start" }); } catch (e) {} scrollRoundTo = null; }
+/* Applies the tab named in the page address. Returns false when the address names none. */
+function applyTabTarget() {
+  var t = tabTargetFromHash(); if (!t) return false;
+  currentTab = t.tab; if (t.sub) subtabNow[t.tab] = t.sub;
+  if (t.apply) t.apply();
+  return true;
+}
+
+/* ---------- subtabs ---------- */
+/* The subtab showing under a tab: the one picked, or fallback (default: the first) when none is picked or the pick is not in list ([[key, title], ...]). */
+function currentSubtab(tab, list, fallback) {
+  var k = subtabNow[tab];
+  return list.some(function (x) { return x[0] === k; }) ? k : (fallback || list[0][0]);
+}
+
+/* Picks a subtab, puts its link in the page address and redraws. */
+function pickSubtab(tab, key, hash) {
+  subtabNow[tab] = key;
+  try { location.hash = hash.slice(1); } catch (e) {}
+  render();
+}
+
+/* A row of subtab links for a tab; hashFor(key) gives each one's link. */
+function subtabControl(tab, list, cur, hashFor, label) {
+  return h("div", { class: "subtabs", role: "tablist", "aria-label": label }, list.map(function (x) {
+    return h("a", { role: "tab", href: hashFor(x[0]), "aria-selected": String(x[0] === cur), onclick: function (e) { e.preventDefault(); pickSubtab(tab, x[0], hashFor(x[0])); } }, x[1]);
+  }));
+}
+
+/* Opens the Past Rounds tab on one round. */
+function openRound(R) {
+  if (PAGE === "profile" || PAGE === "moderator") { location.href = roundHref(R); return; }
+  profileId = null; profileDraft = null; currentTab = "rounds"; pastRoundPick = R;
+  try { location.hash = "round-" + R; } catch (e) {}
+  render();
+  try { window.scrollTo(0, 0); } catch (e) {}
 }
 
 /* Every player id we have ever seen, with a name: { id: name }. It is built once and reused until the ladder, the saved rounds or the cards
@@ -540,8 +620,9 @@ function knownPlayers() {
     .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
 }
 
-/* "Round N" as a link to that round in Past Rounds. cls and title are optional. */
+/* "Round N" as a link to that round in Past Rounds, or to Current Pairings for the round in progress. cls and title are optional. */
 function roundLink(R, cls, title) {
+  if (R === round()) return h("a", { class: cls || "name-link", href: PAGE === "all" ? "#" : tabUrl("pairings"), title: title ? "View Current Pairings" : null, onclick: function (e) { e.preventDefault(); goToTab("pairings"); } }, "Round " + R);
   return h("a", { class: cls || "name-link", href: roundHref(R), title: title || null, onclick: function (e) { e.preventDefault(); openRound(R); } }, "Round " + R);
 }
 
@@ -603,7 +684,7 @@ function statusMessageView() {
 /* The list of tabs as [key, label, hiddenFromPlayers]. Players see the first one of Current Pairings / Issue Challenges;
    moderators see both, with the one players can't see right now greyed out, plus Moderator Tools. */
 function tabDefinitions(curSaved) {
-  var defs = [curSaved ? ["pairings", "Current Pairings"] : ["ladder", "Issue Challenges"], ["me", "Player Profiles"], ["stats", "Podium Stats"], ["jump", "Biggest Jump"], ["rounds", "Past Rounds"]];
+  var defs = [curSaved ? ["pairings", "Current Pairings"] : ["ladder", "Issue Challenges"], ["me", "Player Profiles"], ["stats", "Stats"], ["rounds", "Past Rounds"]];
   if (viewingAsModerator) {
     defs.splice(curSaved ? 1 : 0, 0, curSaved ? ["ladder", "Issue Challenges", true] : ["pairings", "Current Pairings", true]);
     defs.push(["org", "Moderator Tools"]);
