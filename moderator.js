@@ -139,8 +139,8 @@ function recentPairingRounds() {
 
 /* Builds one set of pairings from challengeData (see challengeState). forcedPairs is a list of {challengerId, targetId}
    pairs the moderator chose by hand; they are fixed first. bannedPairs are pairs that must not be made. Only requested
-   challenges are paired automatically. Players who earned immunity (even if they revoked it) are handled first, higher
-   ranked first, then everyone else from the top of the ladder down. Returns {pairs, unpaired, byes, others, forced, banned}.
+   challenges are paired automatically. Players who earned immunity (even if they waived it) are handled first, higher
+   ranked first, then everyone else from the top of the ladder down. The pairs come back in order of the challenger's rank, the same order they are saved in. Returns {pairs, unpaired, byes, others, forced, banned}.
    Because earned-immunity players go first, a challenger never needs to hold back a target for their own challenge. */
 function computePairings(challengeData, forcedPairs, bannedPairs) {
   forcedPairs = forcedPairs || []; bannedPairs = bannedPairs || [];
@@ -209,14 +209,14 @@ function computePairings(challengeData, forcedPairs, bannedPairs) {
     u.by = (challengersByTarget.get(u.id) || []).map(playerNameById);
     return u;
   });
-  pairs.sort(function (x, y) { return x.blackRank - y.blackRank; });
+  pairs.sort(function (x, y) { return x.whiteRank - y.whiteRank; });
   var challengerIds = new Set(choicesByChallenger.keys());
   var byes = ps.filter(function (p) { return isOnBye(p.id); }).map(function (p) { return p.id; });
   var others = ps.filter(function (p) { return !alreadyPaired.has(p.id) && !isOnBye(p.id) && !challengerIds.has(p.id); }).map(function (p) { return p.id; });
   return { pairs: pairs, unpaired: unpaired, byes: byes, others: others, forced: forcedPairs, banned: bannedPairs };
 }
 
-/* Saves an attempt as this round's pairings. Pairs are stored in order of the challenger's rank. This replaces any pairings already saved for the round. */
+/* Saves an attempt as this round's pairings, in order of the challenger's rank (the order computePairings already gives). This replaces any pairings already saved for the round. */
 function savePairings(attempt) {
   var r = round();
   act(async function () {
@@ -466,6 +466,20 @@ function saveGameResult(i, value) {
     if (!readResult(value).forfeit) { pairs[i].blackEligible = false; pairs[i].whiteEligible = false; }
     await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
   }, value ? "Result saved." : "Result cleared.");
+}
+
+/* Saves when one game is scheduled (UTC, as "2026-12-14 18:00"; empty clears it). Saved on the game as scheduled, in milliseconds. */
+function saveGameScheduled(i, text) {
+  var saved = pairingsDocs.find(function (x) { return x.round === round(); });
+  if (!saved) return;
+  var t = parseUtcTime(text);
+  if (t.status === "invalid") { toast("Enter the time as YYYY-MM-DD HH:MM in UTC, for example 2026-12-14 18:00.", true); render(); return; }
+  act(async function () {
+    var pairs = (saved.pairs || []).map(function (p) { return Object.assign({}, p); });
+    if (!pairs[i]) throw new Error("That game is no longer in the pairings.");
+    pairs[i].scheduled = t.status === "ok" ? t.time : null;
+    await db.doc("pairings/round-" + round()).update({ pairs: pairs });
+  }, t.status === "ok" ? "Scheduled time saved." : "Scheduled time cleared.");
 }
 
 /* Saves one game's link, which must start with https://. */
@@ -1304,6 +1318,8 @@ function pairingRow(p, i, showEditors, extra) {
       p.source === "manual" ? [" ", chip("Manual", "")] : null,
       p.source === "repairing" ? [" ", chip("Re-pairing", "")] : null,
       h("div", { class: "meta", text: meta() })),
+    showEditors ? h("input", { type: "text", class: "url-input", id: "sched-" + i, placeholder: "Scheduled (UTC), e.g. 2026-12-14 18:00", value: p.scheduled ? new Date(p.scheduled).toISOString().slice(0, 16).replace("T", " ") : "", "aria-label": "Scheduled time (UTC) for pairing " + (i + 1), disabled: busy,
+      onchange: function (e) { saveGameScheduled(i, e.target.value.trim()); } }) : null,
     showEditors ? h("select", { class: "compact-select", id: "res-" + i, "aria-label": "Result for pairing " + (i + 1), disabled: busy,
       onchange: function (e) { saveGameResult(i, e.target.value); } },
       RESULT_OPTIONS.map(function (o) { return h("option", { value: o[0], selected: o[0] === normalizeResult(p.result) }, o[1]); })) : null,
@@ -1539,7 +1555,7 @@ function manualPairingsSection(d) {
     })));
     kids.push(h("div", { class: "row" },
       h("button", { disabled: busy, onclick: function () {
-        var pairs = manualPairList.map(function (m) { return manualPairing(m.challengerId, m.targetId); }).sort(function (x, y) { return x.blackRank - y.blackRank; });
+        var pairs = manualPairList.map(function (m) { return manualPairing(m.challengerId, m.targetId); }).sort(function (x, y) { return x.whiteRank - y.whiteRank; });
         var inSet = new Set(); pairs.forEach(function (q) { inSet.add(q.blackId); inSet.add(q.whiteId); });
         var byes = players().filter(function (q) { return d.byeRequests.has(q.id); }).map(function (q) { return q.id; });
         lastAttemptNumber++;
@@ -1564,8 +1580,8 @@ function runPairingsSection(d) {
         h("li", { text: "Players who requested a bye are not paired." }),
         h("li", { text: "Only requested challenges are paired. Nobody is given an opponent they didn't ask for." }),
         h("li", { text: "Players rank their challenges. Each gets their highest choice that is still available." }),
-        h("li", { text: "Players who earned immunity are handled first, higher ranked first, even if they revoked it. So an immune player gets a contested opponent unless a higher ranked immune player wants the same one. Everyone else follows from the top of the ladder down." }),
-        h("li", { text: "A player whose immunity is still active can't be paired as the challenged player. A player who revoked it can be, but only if none of their own challenges is available." }),
+        h("li", { text: "Players who earned immunity are handled first, higher ranked first, even if they waived it. So an immune player gets a contested opponent unless a higher ranked immune player wants the same one. Everyone else follows from the top of the ladder down." }),
+        h("li", { text: "A player whose immunity is still active can't be paired as the challenged player. A player who waived it can be, but only if none of their own challenges is available." }),
         h("li", { text: "New players (not on last round's starting ladder) may be paired with anyone above them." }),
         h("li", { text: "Two players can't be paired twice in a row. They can meet again once one of them has played someone else." }),
         h("li", { text: "Pairings from the last three rounds are avoided when another option exists. A repeat is highlighted." }),
@@ -1590,7 +1606,7 @@ function runPairingsSection(d) {
     pairingAttempts.forEach(function (att, i) { kids.push(attemptSection(att, saved, i === pairingAttempts.length - 1)); });
     return h("div", { class: "stack" }, kids);
   }
-  if (saved) kids.push(h("p", { class: "small muted", text: "Pairings are saved for this round. They and their results are in the Round " + round() + " tab above." }));
+  if (saved) kids.push(h("p", { class: "small muted", text: "Pairings are saved for this round. They and their results are in the Current Round tab above." }));
   return h("div", { class: "stack" }, kids);
 }
 

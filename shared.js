@@ -156,7 +156,7 @@ function earnedImmunity() {
 /* True when the player has immunity this round (earned from last round, or the imported flag before any round is recorded), even if they revoked it. */
 function hasImmunity(p) { var e = earnedImmunity(); return e.set ? e.set.has(p.id) : !!p.earnedImmune; }
 
-/* True when the player is immune right now: they have immunity and have not revoked it. */
+/* True when the player is immune right now: they have immunity and have not waived it. */
 function isImmune(p, d) { return hasImmunity(p) && !d.immunityRevoked.has(p.id); }
 
 /* ladder at the start of the previous round, for rank change and "new" players */

@@ -8,7 +8,7 @@ function ok(name, cond){ eq(name, !!cond, true); }
  let s=fs.readFileSync(file,'utf8');
  const cssPath=require('path').join(require('path').dirname(require('path').resolve(file)),'style.css'); const cssText=fs.readFileSync(cssPath,'utf8'); const linked=s.includes('<link rel="stylesheet" href="style.css">'); if(linked) s=s.replace('<link rel="stylesheet" href="style.css">','<style>'+cssText+'</style>');
  if(s.includes('  startPage();\n})();')) s=s.replace('  startPage();\n})();',`window.__s={ev:function(c){return eval(c);}};\n})();`); else { const k=s.lastIndexOf('\nstartPage();\n'); if(k<0) throw new Error('no startPage call to replace'); s=s.slice(0,k)+'\nwindow.__s={ev:function(c){return (0,eval)(c);}};\n'+s.slice(k+'\nstartPage();\n'.length); }
- fs.writeFileSync('suite.tmp.html',s);
+ fs.writeFileSync('suite.tmp.html','<meta charset="utf-8">'+s);
  const b=await chromium.launch(); const p=await b.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message));
  await p.route('https://**',r=>r.fulfill({body:''}));
  await p.goto('file://'+process.cwd()+'/suite.tmp.html');
@@ -228,9 +228,14 @@ function ok(name, cond){ eq(name, !!cond, true); }
  await E(`pairingsDocs[0].source='workbook'`); eq('firstFullyRecordedRound: none recorded uses the current round', await E(`firstFullyRecordedRound()`), 3);
  const gp=await E(`(function(){var g=doc=>0;var games=[{blackId:"p1",whiteId:"p2",blackName:"P1",whiteName:"P2"},{blackId:"p1",whiteId:"p5",blackName:"P1",whiteName:"P5",source:"repairing"}];var x=gameForPlayer(games,"p1"),y=gameForPlayer(games,"p2"),z=gameForPlayer(games,"p9");return [x.white,x.opponentId,y.white,y.opponentName,z];})()`);
  eq('gameForPlayer: repairing replaces the original game, colors correct', gp, [false,'p5',true,'P1',null]);
- await E(`playingAsId="p3"`); ok('yourGameLine: Black vs P6', /You are playing Black against P6\./.test(await E(`yourGameLine(pairingsDocs[0]).textContent`)));
- await E(`playingAsId="p4"`); ok('yourGameLine: White vs P2', /You are playing White against P2\./.test(await E(`yourGameLine(pairingsDocs[0]).textContent`)));
  await E(`playingAsId=null`);
+ const pt=await E(`(function(){var d={pairs:[{blackId:"p3",whiteId:"p5",blackName:"P3",whiteName:"P5",blackRank:3,whiteRank:5,result:"1-0",link:"https://lichess.org/abc",scheduled:Date.UTC(2026,11,14,18,0)},{blackId:"p1",whiteId:"p2",blackName:"P1",whiteName:"P2",scheduled:Date.UTC(2026,11,14,18,0)},{blackId:"p4",whiteId:"p6",blackName:"P4",whiteName:"P6"},{blackId:"p7",whiteId:"p8",blackName:"P7",whiteName:"P8",result:"1F-0F"}],byes:[]};var t=currentPairingsTable(d);var rows=[].map.call(t.querySelectorAll("tbody tr"),function(r){return [].map.call(r.children,function(x){return x.textContent;});});return {heads:[].map.call(t.querySelectorAll("th"),x=>x.textContent),rows:rows,link:!!t.querySelector("a[href='https://lichess.org/abc']"),none:currentPairingsTable({pairs:[]})}})()`);
+ eq('pairings table: column headers', pt.heads, ['Pairing','White','Black','Scheduled / Result']);
+ eq('pairings table: a finished game shows its result and link, not its time', pt.rows[0], ['1','P5 (#5)','P3 (#3)','1-0 · Game']);
+ eq('pairings table: an unfinished scheduled game shows its time', pt.rows[1], ['2','P2','P1','Mon 2026-12-14 18:00 UTC']);
+ eq('pairings table: an unscheduled game shows a dash', pt.rows[2], ['3','P6','P4','-']);
+ eq('pairings table: a forfeit shows its result without a link', pt.rows[3], ['4','P8','P7','1F-0F']);
+ ok('pairings table: game link is a link', pt.link); eq('pairings table: hidden with no pairings', pt.none, null);
  const cl=await E(`currentLadderList(pairingsDocs[0]).textContent`);
  ok('The Ladder shows a forfeit win and a no-fault forfeit', /Win \(by forfeit\)|Loss \(by forfeit\)/.test(cl) && /No-fault forfeit/.test(cl));
 
@@ -380,6 +385,14 @@ ok('Moderator Tools: the subtabs are their own block; Current Round is three blo
  ok('setChoice: out-of-reach target refused', (await E(`window.__msgs`)).some(m=>/ERR: .*can't be challenged right now. Out of reach\./.test(m)));
  await E(`clearMyChallenges()`); await p.waitForTimeout(120);
  eq('clearMyChallenges empties the list', await order(), []);
+ eq('availableTargets: everyone within reach, top down', await E(`availableTargets(players()[indexOf("p5")],challengeState()).map(function(t){return t.id;})`), ['p2','p3','p4']);
+ await E(`challengeAllAvailable(true)`); await p.waitForTimeout(200);
+ eq('challengeAllAvailable top down: highest ranked is first choice', await order(), ['p2:1','p3:2','p4:3']);
+ await E(`challengeAllAvailable(false)`); await p.waitForTimeout(200);
+ eq('challengeAllAvailable bottom up: closest above is first choice, existing challenges reordered', await order(), ['p4:1','p3:2','p2:3']);
+ eq('challenge-all box: two buttons', await E(`[].map.call(challengeAllAction(players()[indexOf("p5")],challengeState()).querySelectorAll("button"),function(b){return b.textContent;})`), ['Highest down','Lowest up']);
+ await E(`ask("challengeall-top")`); ok('challenge-all box: confirmation names the count and direction', /Challenge all 3 available players, starting from the highest ranked/.test(await E(`challengeAllAction(players()[indexOf("p5")],challengeState()).textContent`))); await E(`ask(null)`);
+ await E(`clearMyChallenges()`); await p.waitForTimeout(120);
  await E(`requestBye()`); await p.waitForTimeout(120);
  eq('requestBye saves one bye request for this round', await E(`byesAndRevocations.filter(function(m){return m.type==="bye"&&m.playerId==="p5"&&m.round===round();}).length`), 1);
  await E(`window.__msgs=[]; requestBye()`); await p.waitForTimeout(120);
@@ -436,8 +449,8 @@ ok('Moderator Tools: the subtabs are their own block; Current Round is three blo
  ok('byeAction offers a bye request', /Request a bye/.test(await E(`byeAction(false).textContent`)));
  ok('byeAction offers cancelling', /Cancel request/.test(await E(`byeAction(true).textContent`)));
  eq('immunityAction: nothing when not immune', await E(`immunityAction(false,false)`), null);
- ok('immunityAction: revoke when immune', /Revoke immunity/.test(await E(`immunityAction(true,false).textContent`)));
- ok('immunityAction: restore after revoking', /Restore immunity/.test(await E(`immunityAction(false,true).textContent`)));
+ ok('immunityAction: waive when immune', /Waive immunity/.test(await E(`immunityAction(true,false).textContent`)));
+ ok('immunityAction: restore after waiving', /Restore immunity/.test(await E(`immunityAction(false,true).textContent`)));
  ok('ladderList renders the rules and every player', await E(`(function(){playingAsId=null;var t=ladderList(challengeState()).textContent;return t.indexOf("Challenge anyone up to 3 spots")>=0 && t.indexOf("P8")>=0;})()`));
 
  /* ---- cards and players ---- */
@@ -629,6 +642,8 @@ ok('Moderator Tools: the subtabs are their own block; Current Round is three blo
  /* ---- pairing algorithm: helpers, history and every skip reason ---- */
  const flagged=(...imm)=>mkLadder({players:ids.map(i=>({id:i,name:i.toUpperCase(),earnedImmune:imm.includes(i)}))});
  const full=async(o,forced,banned)=>{ await setup(o); return E(`(function(){var r=computePairings(challengeState(),${JSON.stringify(forced||[])},${JSON.stringify(banned||[])});return JSON.parse(JSON.stringify({pairs:r.pairs.map(function(x){return {blackId:x.blackId,whiteId:x.whiteId,blackRank:x.blackRank,whiteRank:x.whiteRank,source:x.source,choice:x.choice,repeatRound:x.repeatRound};}),unpaired:r.unpaired,byes:r.byes,others:r.others}));})()`); };
+ const fo=await full({ladder:mkLadder({round:5}),challenges:[ch('p6','p3',1),ch('p5','p4',1)]});
+ eq('computePairings: pairs come back in order of the challenger rank (the saved order)', fo.pairs.map(x=>x.whiteRank), [5,6]);
  const pr=(round,pairs)=>({id:'round-'+round,round,pairs:pairs.map(x=>({blackId:x[0],whiteId:x[1],result:'1-0'}))});
  await setup({ladder:mkLadder()});
  eq('pairingKey: same key in either order', await E(`[pairingKey("a","b"), pairingKey("b","a")]`), ['a|b','a|b']);

@@ -1,7 +1,8 @@
+<!-- Claude artifact version: 165 -->
 # Chess Ladder
 
 A static site (plain HTML, no build step) for running a chess ladder. Players rank the
-people they want to challenge, request byes and revoke immunity. Moderators can import a starting
+people they want to challenge, request byes and waive immunity. Moderators can import a starting
 ladder and past rounds from an uploaded Excel file, run pairings, record results and start the next round.
 
 It runs on GitHub Pages. Shared data (challenges, byes, pairings, results) lives in Firebase

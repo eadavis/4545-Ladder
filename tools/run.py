@@ -14,7 +14,7 @@ for f in JS: shutil.copy(os.path.join(REPO, f), WORK + '/src/' + f)
 shutil.copy(TOOLS + '/platform-artifact.js', WORK + '/src/platform-artifact.js')
 shutil.copy(REPO + '/style.css', WORK + '/style.css')
 shutil.copy(TOOLS + '/artifact-frame.html', WORK + '/chess-ladder.before-pages.html')
-for f in ['build.py','sync_css.py','depcheck.py','mkguide.py','guidelib.py','site.template.html','buildmap.json']:
+for f in ['build.py','sync_css.py','depcheck.py','mkguide.py','guidelib.py','site.template.html','buildmap.json','version.json']:
     shutil.copy(os.path.join(TOOLS, f), WORK + '/' + f)
 shutil.copytree(TOOLS + '/tests', WORK + '/tests')
 shutil.copytree(REPO, WORK + '/chess-ladder-site', ignore=shutil.ignore_patterns('tools', '.git', '__pycache__'))

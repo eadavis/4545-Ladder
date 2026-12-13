@@ -61,6 +61,60 @@ function setChoice(targetId, place) {
   }, place === 0 ? "Challenge removed." : "Saved as your " + ordinal(place) + " choice.");
 }
 
+/* Everyone the player could challenge right now, ignoring any challenges they have already sent, from the top of the ladder down (#1 first). */
+function availableTargets(meP, d) {
+  var open = { byeRequests: d.byeRequests, challenges: d.challenges.filter(function (c) { return c.challengerId !== meP.id; }) };
+  return players().filter(function (t) { return !whyCannotChallenge(meP, t, open); });
+}
+
+/* Replaces the playing-as player's choices with every player they can challenge: topDown puts the highest ranked first,
+   otherwise the closest above them first. Challenges that already exist are kept (and renumbered) rather than re-added. */
+function challengeAllAvailable(topDown) {
+  act(async function () {
+    requireChallengesOpen();
+    var d = challengeState(), meP = players()[indexOf(playingAsId)];
+    if (!meP) throw new Error("You are no longer on the ladder.");
+    var targets = availableTargets(meP, d); if (!topDown) targets.reverse();
+    if (!targets.length) throw new Error("There is no one you can challenge right now.");
+    var mine = choicesOf(playingAsId, d), keep = {};
+    try {
+      for (var i = 0; i < mine.length; i++) {
+        var want = targets.findIndex(function (t) { return t.id === mine[i].targetId; });
+        if (want < 0) await db.doc("challenges/" + mine[i].id).delete(); else keep[mine[i].targetId] = mine[i];
+      }
+      for (var j = 0; j < targets.length; j++) {
+        var t = targets[j], old = keep[t.id];
+        if (!old) {
+          await db.collection("challenges").add(Object.assign({
+            challengerId: meP.id, challengerName: meP.name, challengerRank: indexOf(meP.id) + 1,
+            targetId: t.id, targetName: t.name, targetRank: indexOf(t.id) + 1,
+            round: round(), preference: j + 1, at: Date.now()
+          }, PLATFORM.writerFields()));
+        } else if (old.preference !== j + 1) await db.doc("challenges/" + old.id).update({ preference: j + 1 });
+      }
+    } catch (e) {
+      throw new Error("Your choices may be only partly saved. Check the order below and try again. (" + errText(e) + ")");
+    }
+  }, "Challenged everyone available, " + (topDown ? "top down." : "bottom up."));
+}
+
+/* The "Challenge everyone" box on the player's card: two buttons, each opening a confirmation first. Null when they asked for a bye. */
+function challengeAllAction(me, d) {
+  if (d.byeRequests.has(me.id)) return null;
+  var n = availableTargets(me, d).length;
+  var key = confirmKey === "challengeall-top" ? true : confirmKey === "challengeall-bottom" ? false : null;
+  if (key !== null) {
+    return confirmBox("Challenge all " + plural(n, "available player") + ", " + (key ? "starting from the highest ranked" : "starting from the lowest ranked") + "? This replaces your current choices.",
+      "Challenge them all", function () { challengeAllAvailable(key); });
+  }
+  var off = busy || !canChangeChallenges() || !n;
+  return h("div", { class: "action-row" }, h("div", { class: "action-text" }, h("b", { text: "Challenge everyone available" }),
+      h("span", { class: "muted small", text: "Challenge every player you can, starting from either the highest or lowest ranked of available players. This replaces your current choices." })),
+    h("div", { class: "row" },
+      h("button", { disabled: off, onclick: function () { ask("challengeall-top"); } }, "Highest down"),
+      h("button", { disabled: off, onclick: function () { ask("challengeall-bottom"); } }, "Lowest up")));
+}
+
 /* Players can't change challenges after the cutoff. Moderators still can. */
 function challengesLocked() { var c = challengeCutoffTime(); return !!c && Date.now() >= c && !viewingAsModerator; }
 
@@ -109,7 +163,7 @@ function restoreImmunity() {
 
 /* The playing-as player gives up their immunity this round (saved as a "revoke" entry). */
 function revokeImmunity() {
-  act(function () { requireChallengesOpen(); return db.collection("byesAndRevocations").add(Object.assign({ type: "revoke", playerId: playingAsId, at: Date.now() }, PLATFORM.writerFields())); }, "Immunity revoked.");
+  act(function () { requireChallengesOpen(); return db.collection("byesAndRevocations").add(Object.assign({ type: "revoke", playerId: playingAsId, at: Date.now() }, PLATFORM.writerFields())); }, "Immunity waived.");
 }
 
 /* Warning for the selected or logged-in player when they are inactive: strikes so far and when removal would come. */
@@ -157,11 +211,11 @@ function byeAction(onBye) {
         h("button", { disabled: busy || !canChangeChallenges(), onclick: function () { ask("bye"); } }, "Request a bye"));
 }
 
-/* The immunity box on the player's card: "Revoke your immunity" when immune, "Restore your immunity" after revoking, otherwise nothing (null). */
+/* The immunity box on the player's card: "Waive your immunity" when immune, "Restore your immunity" after waiving, otherwise nothing (null). */
 function immunityAction(immune, immunityRevoked) {
   if (immune) {
-    return h("div", { class: "action-row" }, h("div", { class: "action-text" }, h("b", { text: "Revoke your immunity" }), h("span", { class: "muted small", text: "Gives up your immune status. You can restore it later." })),
-      h("button", { class: "danger", disabled: busy || !canChangeChallenges(), onclick: revokeImmunity }, "Revoke immunity"));
+    return h("div", { class: "action-row" }, h("div", { class: "action-text" }, h("b", { text: "Waive your immunity" }), h("span", { class: "muted small", text: "Gives up your immune status. You can restore it later." })),
+      h("button", { class: "danger", disabled: busy || !canChangeChallenges(), onclick: revokeImmunity }, "Waive immunity"));
   }
   if (immunityRevoked) {
     return h("div", { class: "action-row" }, h("div", { class: "action-text" }, h("b", { text: "Restore your immunity" }), h("span", { class: "muted small", text: "Becomes immune again when pairings are run." })),
@@ -186,13 +240,15 @@ function myCard(me, myIndex, d) {
   var immunityRevoked = hasImmunity(me) && d.immunityRevoked.has(me.id);
   var chips = [];
   if (immune) chips.push(chip("Immune", "immune"));
-  if (immunityRevoked) chips.push(chip("Immunity revoked", ""));
+  if (immunityRevoked) chips.push(chip("Immunity waived", ""));
   if (onBye) chips.push(chip("Bye requested", "bye"));
 
   var playerByeOptions = byeAction(onBye);
   var playerActionOptions = [playerByeOptions];
   var immunityOptions = immunityAction(immune, immunityRevoked);
   if (immunityOptions) playerActionOptions.push(immunityOptions);
+  var challengeAllOptions = challengeAllAction(me, d);
+  if (challengeAllOptions) playerActionOptions.push(challengeAllOptions);
   if (challengesLocked()) playerActionOptions.push(h("p", { class: "small muted" }, "Challenges, bye requests and immunity changes closed at ", withLocalTimeTip(challengeCutoffTime(), formatUtcTime(challengeCutoffTime())), ". Ask a moderator if something needs to change."));
   return h("div", { class: "panel", style: "padding:0;border:none;background:transparent;gap:14px" },
     h("div", { class: "me-head" },
@@ -241,7 +297,7 @@ function ladderRow(p, i, me, myIndex, d) {
   var chips = [];
   if (isPlayingAs) chips.push(chip("You", "you"));
   if (isImmune(p, d)) chips.push(chip("Immune", "immune"));
-  else if (hasImmunity(p) && d.immunityRevoked.has(p.id)) chips.push(chip("Immunity revoked", ""));
+  else if (hasImmunity(p) && d.immunityRevoked.has(p.id)) chips.push(chip("Immunity waived", ""));
   var inactiveRounds = standingStreak(p.id);
   if (inactiveRounds >= 3) chips.push(chip(inactiveLabel(inactiveRounds), "inactive"));
   if (d.byeRequests.has(p.id)) chips.push(chip("Bye requested", "bye"));
@@ -254,7 +310,7 @@ function ladderRow(p, i, me, myIndex, d) {
 
 /* The rules paragraph shown above the ladder. Edit the wording here. */
 function ladderRulesText() {
-  return "Challenge anyone up to " + challengeReach() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to revoke their immunity). Request a bye if you need to sit out a round.";
+  return "Challenge anyone up to " + challengeReach() + " spots above you, immune or not. New players can challenge anyone above them. A player who was challenged last round and has someone above they can legally challenge is immune. Immunity is checked when pairings are run, so immune players are eligible to be challenged (in case they decide to waive their immunity). Request a bye if you need to sit out a round.";
 }
 
 /* Why the playing-as player has nobody they can challenge right now, in plain words, or null when at least one challenge is open to them. */

@@ -22,6 +22,7 @@ It builds in a throwaway `tools/work/` folder and leaves the results in `tools/o
 | `artifact-frame.html` | The artifact's HTML frame; `/*@@CODE@@*/` marks where the script goes. |
 | `platform-artifact.js` | Artifact-only platform code (the site uses `platform-site.js` in the repo root). |
 | `site.template.html` | Template for `index.html`, `profile.html`, `moderator.html`. |
+| `version.json` | The Claude artifact version this code is published as. It is stamped into the artifact's code, the site pages, `README.md` and the Code Guide. Set it to the last published version + 1 before building. |
 | `buildmap.json` | Which files each page loads, in order. |
 | `sync_css.py` | Copies `style.css` into the artifact between the BEGIN/END markers. |
 | `depcheck.py` | Checks each page loads every function it uses (expects `missing 0`). |

@@ -75,7 +75,8 @@ main{max-width:980px;margin:auto}h1{font-size:26px;margin:0 0 4px}h2{font-size:1
 td.fn{font-family:ui-monospace,monospace;white-space:nowrap}td.wr{white-space:normal;overflow-wrap:anywhere}td.n{color:var(--mut);white-space:nowrap;font-size:13px}.dead td.fn{color:var(--warn)}.chip{background:var(--chip);border-radius:6px;padding:1px 7px;font-size:13px;white-space:nowrap}
 input{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);width:100%;max-width:380px;box-sizing:border-box}</style>'''
 o=['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ladder Code Guide</title>',css,'</head><body><main>']
-o.append('<h1>Ladder Code Guide</h1><p class="mut">Generated from the build map, so the file lists always match the code. %d functions in %d files. Descriptions come from the comment above each function.</p>'%(len(funcs),len(FILEINFO)))
+o.append('<h1>Ladder Code Guide</h1><p><strong>Matches Claude artifact version %d.</strong></p>'%json.load(open('version.json'))['artifact'])
+o.append('<p class="mut">Generated from the build map, so the file lists always match the code. %d functions in %d files. Descriptions come from the comment above each function.</p>'%(len(funcs),len(FILEINFO)))
 o.append('<h2>How the pieces fit</h2><p>The code is plain scripts that share one global scope (no wrappers). A page loads some of the files, in this order, so a function can only be used by a page that loads the file it lives in. The Claude artifact loads everything in one page; the GitHub site has three pages so players never download the moderator tools.</p>')
 o.append('<div class="w"><table><tr><th>Page</th><th>Files it loads, in order</th></tr>')
 o.append('<tr><td class="fn">Artifact (one page)</td><td>%s</td></tr>'%', '.join('<span class="chip">%s</span>'%x for x in bm['artifact']))
