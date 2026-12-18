@@ -157,8 +157,8 @@ function computePairings(challengeData, forcedPairs, bannedPairs) {
   var isOnBye = function (id) { return challengeData.byeRequests.has(id); };
   var alreadyPaired = new Set(), pairs = [], unpaired = [];
   var makePairing = function (challengerId, targetId, source, choice) {
-    return { blackId: targetId, whiteId: challengerId, blackName: ps[rankIndexById[targetId]].name, whiteName: ps[rankIndexById[challengerId]].name,
-      blackRank: rankIndexById[targetId] + 1, whiteRank: rankIndexById[challengerId] + 1,
+    return { targetId: targetId, challengerId: challengerId, targetName: ps[rankIndexById[targetId]].name, challengerName: ps[rankIndexById[challengerId]].name,
+      targetRank: rankIndexById[targetId] + 1, challengerRank: rankIndexById[challengerId] + 1,
       source: source, choice: choice, repeatRound: recentRounds.get(pairingKey(challengerId, targetId)) || null };
   };
   var choicesByChallenger = new Map(), challengersByTarget = new Map();
@@ -209,18 +209,21 @@ function computePairings(challengeData, forcedPairs, bannedPairs) {
     u.by = (challengersByTarget.get(u.id) || []).map(playerNameById);
     return u;
   });
-  pairs.sort(function (x, y) { return x.whiteRank - y.whiteRank; });
+  pairs.sort(function (x, y) { return x.challengerRank - y.challengerRank; });
   var challengerIds = new Set(choicesByChallenger.keys());
   var byes = ps.filter(function (p) { return isOnBye(p.id); }).map(function (p) { return p.id; });
   var others = ps.filter(function (p) { return !alreadyPaired.has(p.id) && !isOnBye(p.id) && !challengerIds.has(p.id); }).map(function (p) { return p.id; });
   return { pairs: pairs, unpaired: unpaired, byes: byes, others: others, forced: forcedPairs, banned: bannedPairs };
 }
 
-/* Saves an attempt as this round's pairings, in order of the challenger's rank (the order computePairings already gives). This replaces any pairings already saved for the round. */
+/* Saves an attempt as this round's pairings, in order of the challenger's rank (the order computePairings already gives), with colours decided now
+   (see withColors). A pair already saved for this round keeps its colours. This replaces any pairings already saved for the round. */
 function savePairings(attempt) {
   var r = round();
   act(async function () {
-    await db.doc("pairings/round-" + r).set({ round: r, savedAt: Date.now(), pairs: attempt.res.pairs.slice().sort(function (x, y) { return x.whiteRank - y.whiteRank; }), byes: attempt.res.byes, start: currentRanks() });
+    var before = pairingsDocs.find(function (x) { return x.round === r; });
+    var sorted = attempt.res.pairs.slice().sort(function (x, y) { return x.challengerRank - y.challengerRank; });
+    await db.doc("pairings/round-" + r).set({ round: r, savedAt: Date.now(), pairs: withColors(sorted, before && before.pairs, r), byes: attempt.res.byes, start: currentRanks() });
     pairingAttempts = []; confirmKey = null;
   }, "Pairings Attempt " + attempt.n + " saved for round " + r + ". The other sets were discarded.");
 }
@@ -380,30 +383,16 @@ function savePastRoundByHand() {
   }, "Round " + n + " saved with " + pairs.length + " games.");
 }
 
-/* results are from the challenger's side (white): the challenger is `b`, the challenged player is `a` */
+/* results are written from White's side: 1-0 means White won */
 var RESULT_OPTIONS = [
   ["", "No result yet"],
-  ["1-0", "1-0  Challenger wins"],
+  ["1-0", "1-0  White wins"],
   ["0.5-0.5", "0.5-0.5  Draw"],
-  ["0-1", "0-1  Challenger loses"],
-  ["1F-0F", "1F-0F  Forfeit win"],
-  ["0F-1F", "0F-1F  Forfeit loss"],
+  ["0-1", "0-1  Black wins"],
+  ["1F-0F", "1F-0F  White wins by forfeit"],
+  ["0F-1F", "0F-1F  Black wins by forfeit"],
   ["0F-0F", "0F-0F  No-fault forfeit"]
 ];
-
-/* A win puts the challenger just above the opponent, a draw just below. A loss or no-fault result changes nothing. */
-function ladderAfterResults(doc) {
-  var order = players().map(function (p) { return Object.assign({}, p); });
-  (doc.pairs || []).slice().sort(function (x, y) { return (x.blackRank || 0) - (y.blackRank || 0); }).forEach(function (g) {
-    var k = readResult(g.result).kind;
-    if (k !== "win" && k !== "draw") return;
-    var ci = order.findIndex(function (p) { return p.id === g.whiteId; }), oi = order.findIndex(function (p) { return p.id === g.blackId; });
-    if (ci < 0 || oi < 0 || ci < oi) return;
-    var ch = order.splice(ci, 1)[0];
-    order.splice(k === "win" ? oi : oi + 1, 0, ch);
-  });
-  return order;
-}
 
 /* The new ladder made by "Save new standings" is saved with the round's pairings as a list of player ids. */
 function readNewLadder(sv) {
@@ -431,9 +420,9 @@ function pairingsAndResultsSection() {
   var saved = pairingsDocs.find(function (x) { return x.round === round(); });
   if (!saved) return h("p", { class: "small muted", text: "No pairings are saved for this round yet. Use Run Pairings, then save a set." });
   var pairs = saved.pairs || [];
-  var kids = [pairs.length ? h("ol", { class: "feed" }, pairs.map(function (p, i) { return pairingRow(p, i, true); }))
+  var kids = [pairs.length ? h("ol", { class: "feed spaced-feed" }, pairs.map(function (p, i) { return pairingRow(p, i, true); }))
       : h("p", { class: "muted", text: "No games in the saved pairings." }),
-    pairs.length ? h("p", { class: "small muted", text: "White is the challenger. Enter the game link first, then the result. Results of 1-0, 0-1 and 0.5-0.5 need a link." }) : null];
+    pairs.length ? h("p", { class: "small muted", text: "Enter the game link first, then the result. Results of 1-0, 0-1 and 0.5-0.5 need a link. A result is written from White's side: 1-0 means White won." }) : null];
   if (saved.byes && saved.byes.length) kids.push(h("p", { class: "small muted", text: "On a bye: " + saved.byes.map(playerNameById).join(", ") + "." }));
   if (pairs.length) {
     var rp = manualRepairingSection(saved); if (rp) kids.push(rp);
@@ -465,7 +454,7 @@ function saveGameResult(i, value) {
     pairs[i].result = value;
     if (!readResult(value).forfeit) { pairs[i].blackEligible = false; pairs[i].whiteEligible = false; }
     await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
-  }, value ? "Result saved." : "Result cleared.");
+  }, value ? "Result saved." : "Result cleared.", true);
 }
 
 /* Saves when one game is scheduled (UTC, as "2026-12-14 18:00"; empty clears it). Saved on the game as scheduled, in milliseconds. */
@@ -479,7 +468,7 @@ function saveGameScheduled(i, text) {
     if (!pairs[i]) throw new Error("That game is no longer in the pairings.");
     pairs[i].scheduled = t.status === "ok" ? t.time : null;
     await db.doc("pairings/round-" + round()).update({ pairs: pairs });
-  }, t.status === "ok" ? "Scheduled time saved." : "Scheduled time cleared.");
+  }, t.status === "ok" ? "Scheduled time saved." : "Scheduled time cleared.", true);
 }
 
 /* Saves one game's link, which must start with https://. */
@@ -493,7 +482,7 @@ function saveGameLink(i, url) {
     if (!url && resultNeedsGameLink(pairs[i].result)) throw new Error("This result needs a game link. Clear the result first to remove the link.");
     pairs[i].link = url;
     await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
-  }, url ? "Game link saved." : "Game link removed.");
+  }, url ? "Game link saved." : "Game link removed.", true);
 }
 
 /* Importing a ladder replaces the whole ladder record, so every setting that is not part of the import is carried over by hand:
@@ -584,12 +573,12 @@ function tableFromDocs(docs, first, skip) {
   return rows;
 }
 
-/* The Games sheet: one row per game in the given rounds' saved pairings, with White (the challenger) and Black (the challenged). */
+/* The Games sheet: one row per game in the given rounds' saved pairings, with White, Black and who the challenger was. */
 function gamesSheetRows(docs) {
-  var rows = [["Round", "Pairing", "White", "Black", "White rank", "Black rank", "Result", "Game link", "Source"]];
+  var rows = [["Round", "Pairing", "White", "Black", "White rank", "Black rank", "Result", "Game link", "Source", "Challenger"]];
   docs.slice().sort(function (a, b) { return (a.round || 0) - (b.round || 0); }).forEach(function (doc) {
     (doc.pairs || []).forEach(function (g, i) {
-      rows.push([doc.round, g.pairingNumber || i + 1, g.whiteName, g.blackName, g.whiteRank || "", g.blackRank || "", g.result ? (normalizeResult(g.result) || g.result) : "", g.link || "", g.source || ""]);
+      rows.push([doc.round, g.pairingNumber || i + 1, g.whiteName, g.blackName, g.whiteRank || "", g.blackRank || "", g.result ? (normalizeResult(g.result) || g.result) : "", g.link || "", g.source || "", gameChallengerName(g) || ""]);
     });
   });
   return rows;
@@ -964,7 +953,7 @@ function inactivityRecordId(round, playerId) { return "inactivity/r" + round + "
 /* The warning at the top of Moderator Tools when inactivity records from starting a round could not be saved. */
 function unsavedInactivityWarning() {
   if (!unsavedInactivity.length) return null;
-  return h("div", { role: "alert", style: "background:var(--bye-bg);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px" },
+  return h("div", { role: "alert", style: "background:var(--draw-bg);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px" },
     h("b", { text: unsavedInactivity.length === 1 ? "1 inactivity record was not saved" : unsavedInactivity.length + " inactivity records were not saved" }),
     h("span", { class: "small", text: unsavedInactivity.map(function (u) { return u.ev.name + " (" + (u.ev.type === "removed" ? "removed" : "strike " + u.ev.strike) + ", round " + u.round + ")"; }).join(", ") + ". The ladder itself is correct; these only affect the history log. Retry now, or reload the page and use Add Inactivity Record under Inactive Players." }),
     h("div", { class: "row" }, h("button", { disabled: busy, onclick: retryInactivityRecords }, "Retry saving inactivity records")));
@@ -1132,7 +1121,7 @@ function cardList() {
   if (!cardsSorted.length) return h("p", { class: "muted", text: "No cards recorded." });
   return h("ul", { class: "feed" }, cardsSorted.map(function (k) {
     var yellow = k.type !== "red", fallsOffRound = yellowCardFallsOffRound(k), isDue = yellowCardIsDue(k);
-    return h("li", { style: isDue ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
+    return h("li", { style: isDue ? "background:var(--draw-bg);border-radius:6px;padding:6px 8px" : "" },
       h("div", { class: "matchup" }, h("b", { text: k.name }), " ", chip(yellow ? "Yellow" : "Red", yellow ? "bye" : "inactive"),
         h("div", { class: "meta", text: "Earned round " + k.round + (yellow ? ". Falls off in round " + fallsOffRound + (isDue ? ". It has run out and is removed when the next round starts." : ".") : ".") + (k.note ? " " + k.note : "") })),
       h("button", { class: "link", disabled: busy, onclick: function () { removeCard(k); } }, "Remove"));
@@ -1180,7 +1169,7 @@ function addPlayer() {
 function expiringCardsWarning() {
   var next = round() + 1, due = expiredYellowCards(next);
   if (!due.length) return null;
-  return h("div", { role: "alert", style: "background:var(--bye-bg);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px" },
+  return h("div", { role: "alert", style: "background:var(--draw-bg);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px" },
     h("b", { text: due.length === 1 ? "A yellow card will be removed when round " + next + " starts" : due.length + " yellow cards will be removed when round " + next + " starts" }),
     due.map(function (k) {
       var fallsOffRound = yellowCardFallsOffRound(k);
@@ -1296,7 +1285,7 @@ function pastRoundsToolsSection() {
     h("details", { open: pastRoundDraftOpen, ontoggle: function (e) { pastRoundDraftOpen = e.target.open; } },
       h("summary", { text: "Enter a Past Round by Hand" }),
       h("div", { style: "display:flex;flex-direction:column;gap:10px;padding-top:8px" },
-        h("p", { class: "small muted", text: "One game per line: challenger (white), challenged (black), the result and a link to the game (https://...). All four are required. Separate them with commas, or write the names around \"vs\" followed by the result and the link." }),
+        h("p", { class: "small muted", text: "One game per line: White, Black, the result and a link to the game (https://...). All four are required. Separate them with commas, or write the names around \"vs\" followed by the result and the link." }),
         h("label", { class: "field", for: "man-round" }, "Round number", h("input", { id: "man-round", type: "number", min: "1", value: pastRoundDraft.round, oninput: function (e) { pastRoundDraft.round = e.target.value; } })),
         h("label", { class: "field", for: "man-text" }, "Games", h("textarea", { id: "man-text", placeholder: "fork2020, UpGoerFive, 1-0, https://lichess.org/abc123\njcarmody vs fwcj68 0.5-0.5 https://lichess.org/xyz789", oninput: function (e) { pastRoundDraft.text = e.target.value; } }, pastRoundDraft.text)),
         h("div", { class: "row" }, h("button", { class: "ghost", disabled: busy, onclick: savePastRoundByHand }, "Save round"))))
@@ -1306,14 +1295,17 @@ function pastRoundsToolsSection() {
 
 /* One pairing in a list. With showEditors it has the result and game-link editors (and the forfeit re-pairing checkboxes); without, it is a read-only row. */
 function pairingRow(p, i, showEditors, extra) {
+  var coloured = !!p.whiteId, nameA = coloured ? p.whiteName : p.challengerName, rankA = coloured ? p.whiteRank : p.challengerRank;
+  var nameB = coloured ? p.blackName : p.targetName, rankB = coloured ? p.blackRank : p.targetRank;
   var meta = function () {
-    var t = p.source === "manual" || p.source === "repairing" ? "Set by the moderator." : p.whiteName + " challenged " + p.blackName + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
+    var t = p.source === "manual" || p.source === "repairing" ? "Set by the moderator." : gameChallengerName(p) + " challenged " + gameTargetName(p) + (p.choice ? " (their " + ordinal(p.choice) + " choice)." : ".");
     if (showEditors && p.repeatRound) t += " Repeat of round " + p.repeatRound + ".";
     return t;
   };
   var hl = !showEditors && p.repeatRound;
-  return h("li", { style: hl ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
-    h("div", { class: "matchup" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }), h("b", { text: p.whiteName }), " (#" + p.whiteRank + ") vs ", h("b", { text: p.blackName }), " (#" + p.blackRank + ")",
+  return h("li", { style: hl ? "background:var(--draw-bg);border-radius:6px;padding:6px 8px" : "" },
+    h("div", { class: "matchup" }, h("span", { class: "meta num", text: "Pairing " + (i + 1) + "  " }), h("b", { text: nameA }), " (#" + rankA + ") vs ", h("b", { text: nameB }), " (#" + rankB + ")",
+      showEditors && coloured ? [" ", h("button", { class: "small-button" + (readResult(p.result).kind ? " inactive" : ""), disabled: busy, "aria-disabled": readResult(p.result).kind ? "true" : "false", title: readResult(p.result).kind ? "Colors can only be swapped before a result is entered." : "", onclick: function () { swapGameColors(i); } }, "Swap Colors")] : null,
       hl ? [" ", chip("Repeat of round " + p.repeatRound, "bye")] : null,
       p.source === "manual" ? [" ", chip("Manual", "")] : null,
       p.source === "repairing" ? [" ", chip("Re-pairing", "")] : null,
@@ -1381,7 +1373,8 @@ function addNewPairing(saved) {
     var ix = indexOf(x), iy = indexOf(y);
     var hi = ix <= iy ? x : y, lo = ix <= iy ? y : x;
     var pairs = (saved.pairs || []).map(function (p) { return Object.assign({}, p); });
-    pairs.push({ blackId: hi, whiteId: lo, blackName: playerNameById(hi), whiteName: playerNameById(lo), blackRank: indexOf(hi) + 1, whiteRank: indexOf(lo) + 1, result: "", link: "", source: "repairing" });
+    var game = { targetId: hi, challengerId: lo, targetName: playerNameById(hi), challengerName: playerNameById(lo), targetRank: indexOf(hi) + 1, challengerRank: indexOf(lo) + 1, result: "", link: "", source: "repairing" };
+    pairs.push(Object.assign(game, colorFields(game, round())));
     await db.doc("pairings/round-" + round()).update({ pairs: pairs, nextLadder: null });
     newPairingPick = { x: "", y: "" };
   }, "New pairing added.");
@@ -1400,7 +1393,7 @@ function manualRepairingSection(saved) {
   return h("details", { class: "round-details", open: newPairingOpen, ontoggle: function (e) { if (e.target === e.currentTarget) newPairingOpen = e.target.open; } },
     h("summary", { text: "Manual Re-pairing" }),
     h("div", { style: "display:flex;flex-direction:column;gap:8px;padding-top:8px" },
-    h("p", { class: "small muted", text: "Eligible for a new pairing: " + el.map(function (e) { return e.name + (e.immune ? " (immune)" : "") + (e.unpaired ? " (no game)" : ""); }).join(", ") + ". The lower ranked player is the challenger and plays White. The new game is added at the bottom of the list." }),
+    h("p", { class: "small muted", text: "Eligible for a new pairing: " + el.map(function (e) { return e.name + (e.immune ? " (immune)" : "") + (e.unpaired ? " (no game)" : ""); }).join(", ") + ". Colors are decided when the game is added (the lower ranked player is treated as the challenger). The new game is added at the bottom of the list." }),
     el.length > 1 ? h("div", { class: "row" }, sel("x", "First player"), sel("y", "Second player"),
       h("button", { class: "ghost", disabled: busy, onclick: function () { addNewPairing(saved); } }, "Add New Pairing"))
       : h("p", { class: "small muted", text: "Another eligible player is needed to make a pairing." })));
@@ -1448,21 +1441,21 @@ function adjustPairing(att, p, i, dNow, partner, banned) {
     return h("div", { class: "row space-above-small" },
       h("button", { class: "ghost", disabled: busy, onclick: function () { reselectOpenFor[key] = true; render(); } }, "Reselect"),
       h("button", { class: "ghost", disabled: busy, onclick: function () {
-        var f = forced.filter(function (x) { return !((x.challengerId === p.whiteId && x.targetId === p.blackId) || (x.challengerId === p.blackId && x.targetId === p.whiteId)); });
-        addPairingAttempt(f, banned.concat([{ challengerId: p.whiteId, targetId: p.blackId }]));
+        var f = forced.filter(function (x) { return !((x.challengerId === p.challengerId && x.targetId === p.targetId) || (x.challengerId === p.targetId && x.targetId === p.challengerId)); });
+        addPairingAttempt(f, banned.concat([{ challengerId: p.challengerId, targetId: p.targetId }]));
       } }, "Remove this pairing"));
   }
-  var opts = offerableOpponents(p.whiteId, dNow, att.res.byes, banned, p.blackId);
+  var opts = offerableOpponents(p.challengerId, dNow, att.res.byes, banned, p.targetId);
   var pickId = chosenOpponentFor(key, opts);
-  if (!opts.length) return h("div", { class: "row space-above-small" }, h("span", { class: "muted small", text: "None of the other players " + p.whiteName + " challenged can be offered (they are immune or on a bye)." }),
+  if (!opts.length) return h("div", { class: "row space-above-small" }, h("span", { class: "muted small", text: "None of the other players " + p.challengerName + " challenged can be offered (they are immune or on a bye)." }),
     h("button", { class: "ghost", onclick: function () { reselectOpenFor[key] = false; render(); } }, "Cancel"));
   return h("div", { class: "row space-above-small" },
-    h("label", { class: "field", for: "man-" + key }, "Pair " + p.whiteName + " with",
+    h("label", { class: "field", for: "man-" + key }, "Pair " + p.challengerName + " with",
       h("select", { id: "man-" + key, onchange: function (e) { chosenOpponent[key] = e.target.value; } },
-        opponentChoiceOptions(p.whiteId, opts, pickId, partner))),
+        opponentChoiceOptions(p.challengerId, opts, pickId, partner))),
     h("button", { class: "ghost", disabled: busy, onclick: function () {
       var t = chosenOpponent[key];
-      var f = forced.filter(function (x) { return x.challengerId !== p.whiteId && x.targetId !== p.whiteId && x.challengerId !== t && x.targetId !== t; }).concat([{ challengerId: p.whiteId, targetId: t }]);
+      var f = forced.filter(function (x) { return x.challengerId !== p.challengerId && x.targetId !== p.challengerId && x.challengerId !== t && x.targetId !== t; }).concat([{ challengerId: p.challengerId, targetId: t }]);
       reselectOpenFor[key] = false;
       addPairingAttempt(f, banned);
     } }, "Pair and run again"),
@@ -1472,7 +1465,7 @@ function adjustPairing(att, p, i, dNow, partner, banned) {
 /* One pairing attempt: its pairings, the players who challenged but were not paired, byes, and the Save This Set button. */
 function attemptSection(att, saved, isLast) {
   var res = att.res, ps = players(), dNow = challengeState(), partner = {}, banned = res.banned || [];
-  res.pairs.forEach(function (p) { partner[p.blackId] = p.whiteName; partner[p.whiteId] = p.blackName; });
+  res.pairs.forEach(function (p) { partner[p.targetId] = p.challengerName; partner[p.challengerId] = p.targetName; });
   var kids = [];
   kids.push(res.pairs.length
     ? h("ol", { class: "feed" }, res.pairs.map(function (p, i) { return pairingRow(p, i, false, att.manual ? null : adjustPairing(att, p, i, dNow, partner, banned)); }))
@@ -1514,7 +1507,7 @@ var openAttempts = new Set(), manualPairOpen = false, manualDraft = { challenger
 /* Manual pairings only check for repeats: a game from the last three rounds is flagged, and a back-to-back rematch is refused. */
 function manualPairing(c, t) {
   var ps = players(), ci = indexOf(c), ti = indexOf(t);
-  return { blackId: t, whiteId: c, blackName: ps[ti].name, whiteName: ps[ci].name, blackRank: ti + 1, whiteRank: ci + 1, source: "manual", choice: null, repeatRound: recentPairingRounds().get(pairingKey(c, t)) || null };
+  return { targetId: t, challengerId: c, targetName: ps[ti].name, challengerName: ps[ci].name, targetRank: ti + 1, challengerRank: ci + 1, source: "manual", choice: null, repeatRound: recentPairingRounds().get(pairingKey(c, t)) || null };
 }
 
 /* Adds the chosen challenger and opponent to the manual list, after checking the choice is allowed. */
@@ -1542,21 +1535,21 @@ function manualPairingsSection(d) {
   var kids = [
     h("p", { class: "small muted", text: "Enter games by hand. Only repeats are checked: a repeat of a game from the last three rounds is highlighted, and a rematch of last round's game isn't allowed. Nothing else is checked, so reach, immunity and byes can be overridden. The first player is the challenger (white)." }),
     h("div", { class: "row" },
-      h("label", { class: "field", for: "mp-c" }, "Challenger (white)", h("select", { id: "mp-c", onchange: function (e) { manualDraft.challengerId = e.target.value; } }, opts(manualDraft.challengerId))),
-      h("label", { class: "field", for: "mp-t" }, "Opponent (black)", h("select", { id: "mp-t", onchange: function (e) { manualDraft.targetId = e.target.value; } }, opts(manualDraft.targetId))),
+      h("label", { class: "field", for: "mp-c" }, "Challenger", h("select", { id: "mp-c", onchange: function (e) { manualDraft.challengerId = e.target.value; } }, opts(manualDraft.challengerId))),
+      h("label", { class: "field", for: "mp-t" }, "Opponent", h("select", { id: "mp-t", onchange: function (e) { manualDraft.targetId = e.target.value; } }, opts(manualDraft.targetId))),
       h("button", { class: "ghost", disabled: busy, onclick: addManualPairToList }, "Add Pairing"))
   ];
   if (manualPairList.length) {
     kids.push(h("ul", { class: "feed" }, manualPairList.map(function (m, i) {
       var o = manualPairing(m.challengerId, m.targetId);
-      return h("li", { style: o.repeatRound ? "background:var(--bye-bg);border-radius:6px;padding:6px 8px" : "" },
-        h("div", { class: "matchup" }, h("b", { text: o.whiteName }), " (#" + o.whiteRank + ") vs ", h("b", { text: o.blackName }), " (#" + o.blackRank + ")", o.repeatRound ? [" ", chip("Repeat of round " + o.repeatRound, "bye")] : null),
+      return h("li", { style: o.repeatRound ? "background:var(--draw-bg);border-radius:6px;padding:6px 8px" : "" },
+        h("div", { class: "matchup" }, h("b", { text: o.challengerName }), " (#" + o.challengerRank + ") vs ", h("b", { text: o.targetName }), " (#" + o.targetRank + ")", o.repeatRound ? [" ", chip("Repeat of round " + o.repeatRound, "bye")] : null),
         h("button", { class: "link", onclick: function () { manualPairList.splice(i, 1); render(); } }, "Remove"));
     })));
     kids.push(h("div", { class: "row" },
       h("button", { disabled: busy, onclick: function () {
-        var pairs = manualPairList.map(function (m) { return manualPairing(m.challengerId, m.targetId); }).sort(function (x, y) { return x.whiteRank - y.whiteRank; });
-        var inSet = new Set(); pairs.forEach(function (q) { inSet.add(q.blackId); inSet.add(q.whiteId); });
+        var pairs = manualPairList.map(function (m) { return manualPairing(m.challengerId, m.targetId); }).sort(function (x, y) { return x.challengerRank - y.challengerRank; });
+        var inSet = new Set(); pairs.forEach(function (q) { inSet.add(q.targetId); inSet.add(q.challengerId); });
         var byes = players().filter(function (q) { return d.byeRequests.has(q.id); }).map(function (q) { return q.id; });
         lastAttemptNumber++;
         pairingAttempts.push({ n: lastAttemptNumber, manual: true, res: { pairs: pairs, unpaired: [], byes: byes, others: [], forced: manualPairList.map(function (m) { return { challengerId: m.challengerId, targetId: m.targetId }; }) } });
@@ -1574,6 +1567,7 @@ function runPairingsSection(d) {
   var saved = pairingsDocs.find(function (x) { return x.round === round(); });
   var nChal = new Set(d.challenges.map(function (c) { return c.challengerId; })).size;
   var kids = [
+    colorSettingsBlock(),
     h("details", {},
       h("summary", { text: "How Pairings Are Chosen" }),
       h("ul", { class: "rules-list" },
@@ -1681,7 +1675,7 @@ function ladderFileImportBlock() {
 }
 
 /* Moderator Tools, block 3: the Current Round section, as three separate blocks (panels): Round N (Start Next Round, Clear All Challenges, Challenge Reach),
-   Challenge and Scheduling Deadlines (the cutoff and game deadline editors), and Pairings and Results. */
+   Pairings and Results, and Challenge and Scheduling Deadlines (the cutoff and game deadline editors). */
 function currentRoundBlocks(d) {
   var sd = reachDraft || { challengeReach: challengeReach() };
   var roundActions = h("div", { class: "stack" },
@@ -1709,8 +1703,8 @@ function currentRoundBlocks(d) {
               h("button", { class: "ghost", disabled: busy, onclick: saveChallengeReach }, "Save")))));
   return [
     h("section", { class: "panel", "aria-label": "Round " + round() }, h("h2", { text: "Round " + round() }), roundActions),
-    h("section", { class: "panel", "aria-label": "Challenge and Scheduling Deadlines" }, h("h2", { text: "Challenge and Scheduling Deadlines" }), challengeCutoffEditor()),
-    h("section", { class: "panel", "aria-label": "Pairings and Results" }, h("h2", { text: "Pairings and Results" }), pairingsAndResultsSection())];
+    h("section", { class: "panel", "aria-label": "Pairings and Results" }, h("h2", { text: "Pairings and Results" }), pairingsAndResultsSection()),
+    h("section", { class: "panel", "aria-label": "Challenge and Scheduling Deadlines" }, h("h2", { text: "Challenge and Scheduling Deadlines" }), challengeCutoffEditor())];
 }
 
 /* The whole Moderator Tools tab, as a list of blocks: the top block (warnings and the row of subtabs), then the chosen section in its own block (Current Round is three).

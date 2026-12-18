@@ -258,16 +258,18 @@ function myCard(me, myIndex, d) {
     h("div", { class: "action-list" }, playerActionOptions));
 }
 
-/* The little marker beside a rank on the ladder: "New" for a player who wasn't on last round's ladder, otherwise how many
-   spots they moved ("▲ 2", "▼ 1" or "–"). Null before any round has been recorded. */
+/* The little marker beside a rank on the ladder: "New" for a player who wasn't on last round's ladder, otherwise one arrow and the number of
+   places they moved since the start of last round (a dash for no change). The arrow is solid when their own game moved them and hollow when
+   other games pushed them. Null before any round has been recorded. */
 function rankChangeChip(p, i) {
   var lastRoundRanks = previousRoundRanks();
   if (!lastRoundRanks) return null;
   if (lastRoundRanks[p.id] == null) return h("span", { class: "delta new", text: "New" });
-  var spotsMoved = lastRoundRanks[p.id] - (i + 1);
-  return h("span", { class: "delta " + (spotsMoved > 0 ? "up" : spotsMoved < 0 ? "down" : "same"),
-    text: spotsMoved > 0 ? "▲ " + spotsMoved : spotsMoved < 0 ? "▼ " + (-spotsMoved) : "–",
-    title: spotsMoved > 0 ? "Up " + spotsMoved + " since last round" : spotsMoved < 0 ? "Down " + (-spotsMoved) + " since last round" : "No change since last round" });
+  var spotsMoved = lastRoundRanks[p.id] - (i + 1), n = Math.abs(spotsMoved);
+  if (spotsMoved === 0) return h("span", { class: "delta same" }, arrowMark("none", 1, false, "No change since last round", true));
+  var own = movedByOwnGame(pairingsDocs.find(function (x) { return x.round === round() - 1; }), p.id);
+  return h("span", { class: "delta " + (spotsMoved > 0 ? "up" : "down") },
+    arrowMark(spotsMoved > 0 ? "up" : "down", 1, own, (spotsMoved > 0 ? "Up " : "Down ") + n + " since last round" + (own ? "" : ", pushed by other games"), true), String(n));
 }
 
 /* What goes in the right-hand cell of a ladder row for a player the playing-as player can reach: the choice menu
@@ -339,6 +341,7 @@ function ladderList(d) {
     h("div", { class: "panel", style: "gap:10px" },
       h("h2", {}, "The Ladder", h("span", { class: "muted small num", text: ps.length + " players" })),
       none ? h("p", { class: "small", text: none }) : null,
+      previousRoundRanks() ? arrowKey(false) : null,
       h("ol", { class: "ladder", style: "list-style:none" }, items)));
 }
 

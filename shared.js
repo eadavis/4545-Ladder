@@ -60,7 +60,7 @@ var ladder = null, challenges = [], byesAndRevocations = [], pairingsDocs = [], 
 
 /* Which tab is showing. currentTab is null to open on whichever of Current Pairings or Issue Challenges players currently see;
    tabIsAutomatic is true for the one render where that automatic choice is in use. */
-var currentTab = null, tabIsAutomatic = false;
+var currentTab = null, tabIsAutomatic = false, askedTab = null;
 
 /* Redrawing: the page redraws on every database change, but waits while someone is typing in a box. */
 var userIsTyping = false, redrawPending = false, busy = false;
@@ -141,11 +141,11 @@ function earnedImmunity() {
     set = new Set();
     var ps = players();
     (prev.pairs || []).forEach(function (g) {
-      var mi = indexOf(g.blackId);
+      var tg = gameTargetId(g), mi = indexOf(tg);
       if (mi < 1) return;
       for (var ti = mi - 1; ti >= 0; ti--) {
-        if (mi - ti > challengeReach() && !isNewPlayer(g.blackId)) break;
-        if (!playedLastRoundTogether(g.blackId, ps[ti].id)) { set.add(g.blackId); break; }
+        if (mi - ti > challengeReach() && !isNewPlayer(tg)) break;
+        if (!playedLastRoundTogether(tg, ps[ti].id)) { set.add(tg); break; }
       }
     });
   }
@@ -173,13 +173,13 @@ function currentRanks() { var o = {}; players().forEach(function (p, i) { o[p.id
 
 /* ---------- feedback ---------- */
 /* Shows a short message at the bottom of the page (red for errors). */
-function toast(text, isErr) {
+function toast(text, isErr, quiet) {
   var t = document.getElementById("toast");
   t.textContent = text;
-  t.className = isErr ? "err" : "";
+  t.className = isErr ? "err" : quiet ? "quiet" : "";
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(function () { t.hidden = true; }, isErr ? 7000 : 3500);
+  toastTimer = setTimeout(function () { t.hidden = true; }, isErr ? 7000 : quiet ? 1500 : 3500);
 }
 
 /* Turns a database error into a message a player can act on. */
@@ -188,10 +188,10 @@ function errText(e) {
 }
 
 /* Runs a save: blocks double clicks (busy), shows okMsg on success or the error in plain words, then redraws. */
-async function act(fn, okMsg) {
+async function act(fn, okMsg, quiet) {
   if (busy) return;
   busy = true; render();
-  try { await fn(); if (okMsg) toast(okMsg); }
+  try { await fn(); if (okMsg) toast(okMsg, false, quiet); }
   catch (e) { toast(errText(e), true); }
   finally { busy = false; confirmKey = null; render(); }
 }
@@ -331,7 +331,7 @@ function actIdx() {
   var byRound = {}, played = {}, chal = {};
   pairingsDocs.forEach(function (doc) {
     var pl = new Set(), ch = new Set();
-    (doc.pairs || []).forEach(function (g) { pl.add(g.blackId); pl.add(g.whiteId); ch.add(g.whiteId); });
+    (doc.pairs || []).forEach(function (g) { pl.add(g.blackId); pl.add(g.whiteId); ch.add(gameChallengerId(g)); });
     (doc.challengers || []).forEach(function (id) { ch.add(id); });
     byRound[doc.round] = doc; played[doc.round] = pl; chal[doc.round] = ch;
   });
@@ -412,6 +412,24 @@ function biggestJumps() {
   });
   players().forEach(function (p) { if (best[p.id]) best[p.id].onLadder = true; });
   return Object.keys(best).map(function (k) { return best[k]; }).sort(function (a, b) { return b.jumpDistance - a.jumpDistance || a.fromRound - b.fromRound || a.name.localeCompare(b.name); });
+}
+
+/* Who challenged whom in a saved game. Games saved with colours chosen by the balancing rules carry challengerId, targetId and their names and ranks;
+   older games (and games typed in or imported) have the challenger as White, so they fall back to whiteId and blackId. */
+function gameChallengerId(g) { return g.challengerId || g.whiteId; }
+function gameTargetId(g) { return g.targetId || g.blackId; }
+function gameChallengerName(g) { return g.challengerId ? g.challengerName : g.whiteName; }
+function gameTargetName(g) { return g.targetId ? g.targetName : g.blackName; }
+function gameChallengerRank(g) { return g.challengerId ? g.challengerRank : g.whiteRank; }
+function gameTargetRank(g) { return g.targetId ? g.targetRank : g.blackRank; }
+
+/* How a saved game went for the challenger: "win", "loss", "draw", "noFault", or null when there is no result. A result of 1-0 means White won,
+   so whether that is a win for the challenger depends on who had White. */
+function challengerOutcome(g) {
+  var k = readResult(g.result).kind;
+  if (k !== "win" && k !== "loss") return k || null;
+  var challengerIsWhite = gameChallengerId(g) === g.whiteId;
+  return (k === "win") === challengerIsWhite ? "win" : "loss";
 }
 
 /* Every game a player has been in, oldest round first, as { round, white, opp, oppName, res, forfeit, link }. res is W, L, D (draw), N (no-fault forfeit) or null (no result yet). */
@@ -703,7 +721,7 @@ function render() {
   if (userIsTyping) { redrawPending = true; return; }
   redrawPending = false;
   actCache = null; earnedImmunityCache = null;
-  PLATFORM.beforeRender();
+  PLATFORM.beforeRender(); askedTab = null;
   clearTimeout(cutoffTimer);
   if (challengeCutoffTime() && Date.now() < challengeCutoffTime() && challengeCutoffTime() - Date.now() < 2147000000) cutoffTimer = setTimeout(render, challengeCutoffTime() - Date.now() + 500);
   var d = challengeState();
@@ -722,7 +740,11 @@ function render() {
     var tabDefs = tabDefinitions(curSaved);
     var playerTab = tabDefs[0][0];
     tabIsAutomatic = currentTab == null;
+    /* A tab asked for that isn't offered right now (such as the greyed-out Issue Challenges, before the page has found out you are a moderator) shows the players' tab
+       for this draw only; the request is kept, so it takes effect once the tab is offered. */
+    askedTab = currentTab;
     if (tabIsAutomatic || (!tabDefs.some(function (t) { return t[0] === currentTab; }) && !(PAGE === "moderator" && currentTab === "org"))) currentTab = playerTab;
+    else askedTab = null;
     kids.push(PLATFORM.playingAsBar());
     kids.push(h("div", { class: "tabs", role: "tablist" }, tabDefs.map(function (t) {
       return h("button", { role: "tab", class: t[2] ? "tab-hidden" : "", title: t[2] ? "Players can't see this tab right now." : null, "aria-selected": String(viewingProfile ? (t[0] === "me" && profileId === playingAsId) : currentTab === t[0]), onclick: function () { goToTab(t[0]); } }, t[1]);
@@ -730,7 +752,7 @@ function render() {
     currentTabContent(d, curSaved, viewingProfile).forEach(function (el) { kids.push(el); });
   }
   appEl.replaceChildren.apply(appEl, kids);
-  if (tabIsAutomatic) currentTab = null;
+  if (tabIsAutomatic) currentTab = null; else if (askedTab) currentTab = askedTab;
 }
 
 appEl.addEventListener("focusin", function (e) { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "checkbox") userIsTyping = true; });

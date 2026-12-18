@@ -4,7 +4,7 @@ Builds in tools/work/ (a throwaway mirror) and leaves the results in tools/out/:
 import os, re, shutil, subprocess, sys
 TOOLS = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.dirname(TOOLS)
 WORK = os.path.join(TOOLS, 'work'); OUT = os.path.join(TOOLS, 'out')
-JS = ['shared.js','platform-site.js','ladder.js','pairings.js','stats.js','rounds.js','profiles.js','moderator.js','boot.js']
+JS = ['shared.js','platform-site.js','movement.js','ladder.js','pairings.js','watch.js','stats.js','rounds.js','profiles.js','colors.js','moderator.js','boot.js']
 def sh(cmd, **kw):
     print('$', cmd); r = subprocess.run(cmd, shell=True, cwd=WORK, **kw)
     if r.returncode: print('FAILED:', cmd); sys.exit(1)

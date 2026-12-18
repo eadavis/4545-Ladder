@@ -1,4 +1,4 @@
-<!-- Claude artifact version: 165 -->
+<!-- Claude artifact version: 186 -->
 # Chess Ladder
 
 A static site (plain HTML, no build step) for running a chess ladder. Players rank the

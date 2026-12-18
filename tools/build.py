@@ -1,22 +1,20 @@
 # Builds the artifact (one file) and the site (index/profile/moderator .html + js files) from src/ and style.css.
 import re, os, shutil, json
-ART_ORDER=['shared.js','platform-artifact.js','ladder.js','pairings.js','stats.js','rounds.js','profiles.js','moderator.js','boot.js']
+ART_ORDER=['shared.js','platform-artifact.js','movement.js','ladder.js','pairings.js','watch.js','stats.js','rounds.js','profiles.js','colors.js','moderator.js','boot.js']
 SITE_FILES={ # page -> script files after shared.js + platform-site.js
- 'index':['ladder.js','pairings.js','stats.js','rounds.js'],
+ 'index':['movement.js','ladder.js','pairings.js','watch.js','stats.js','rounds.js'],
  'profile':['profiles.js'],
- 'moderator':['moderator.js'],
+ 'moderator':['movement.js','colors.js','moderator.js'],
 }
 TITLES={'index':'Chess Ladder','profile':'Player Profile - Chess Ladder','moderator':'Moderator Tools - Chess Ladder'}
 SITE='chess-ladder-site'
 def version(): return json.load(open('version.json'))['artifact']
-def lambda_code(code): return code
 def rd(f): return open('src/'+f).read()
 def build_artifact(frame='chess-ladder.before-pages.html',out='chess-ladder.html'):
     code='/* Chess Ladder: Claude artifact version %d */\nvar PAGE = "all"; /* the artifact is one page with every tab */\n\n'%version()+'\n\n'.join(rd(f) for f in ART_ORDER)
     h=open(frame).read()
-    if '/*@@CODE@@*/' in h:
-        open(out,'w').write(h.replace('/*@@CODE@@*/',lambda_code(code)))
-        return
+    if '/*@@CODE@@*/' in h:  # the clean frame in tools/ marks where the script goes
+        open(out,'w').write(h.replace('/*@@CODE@@*/',code)); return
     ms=list(re.finditer(r'<script>(.*?)</script>',h,re.S)); m=max(ms,key=lambda x:len(x.group(1)))
     open(out,'w').write(h[:m.start(1)]+'\n'+code+'\n'+h[m.end(1):])
 def site_files(page): return ['shared.js','platform-site.js']+SITE_FILES[page]+['boot.js']
@@ -37,7 +35,7 @@ if __name__=='__main__':
 
 def build_site_inline_test(out=SITE+'/test-all.html'):
     """Temporary: the site's every file as one inline script with PAGE="all", so suite.js can test the site's platform code. Delete after use."""
-    files=['shared.js','platform-site.js','ladder.js','pairings.js','stats.js','rounds.js','profiles.js','moderator.js','boot.js']
+    files=['shared.js','platform-site.js','movement.js','ladder.js','pairings.js','watch.js','stats.js','rounds.js','profiles.js','colors.js','moderator.js','boot.js']
     code='var PAGE = "all";\n'+'\n\n'.join(rd(f) for f in files)
     t=open('site.template.html').read()
     x='<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>\n'

@@ -32,7 +32,8 @@ function summarizeRound(doc) {
   var rk = function (id, fb) { return start && start[id] != null ? start[id] : (fb || null); };
   var games = pairs.map(function (q, i) {
     var k = readResult(q.result);
-    return { n: q.pairingNumber || i + 1, whiteId: q.whiteId, whiteName: q.whiteName, whiteRank: rk(q.whiteId, q.whiteRank), blackId: q.blackId, blackName: q.blackName, blackRank: rk(q.blackId, q.blackRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
+    var chRank = rk(gameChallengerId(q), gameChallengerRank(q)), tgRank = rk(gameTargetId(q), gameTargetRank(q));
+    return { n: q.pairingNumber || i + 1, challengerOutcome: challengerOutcome(q), challengeGap: chRank && tgRank ? chRank - tgRank : null, whiteId: q.whiteId, whiteName: q.whiteName, whiteRank: rk(q.whiteId, q.whiteRank), blackId: q.blackId, blackName: q.blackName, blackRank: rk(q.blackId, q.blackRank), kind: k.kind, forfeit: k.forfeit, result: q.result, link: q.link };
   });
   var info = { round: roundNumber, doc: doc, games: games, start: start, after: after, imported: !!doc.source };
   info.whiteWins = games.filter(function (g) { return g.kind === "win"; }).length;
@@ -47,8 +48,8 @@ function summarizeRound(doc) {
     var wr = g.kind === "win" ? g.whiteRank : g.blackRank, lr = g.kind === "win" ? g.blackRank : g.whiteRank;
     if (wr > lr) info.jumps.push({ g: g, gap: wr - lr, winner: g.kind === "win" ? g.whiteName : g.blackName, loser: g.kind === "win" ? g.blackName : g.whiteName, wr: wr, lr: lr });
   });
-  var ranked = games.filter(function (g) { return g.whiteRank && g.blackRank; });
-  info.challengeGaps = ranked.map(function (g) { return g.whiteRank - g.blackRank; });
+  info.challengerWins = games.filter(function (g) { return g.challengerOutcome === "win"; }).length;
+  info.challengeGaps = games.filter(function (g) { return g.challengeGap != null; }).map(function (g) { return g.challengeGap; });
   info.rankChanges = [];
   if (start && after) Object.keys(start).forEach(function (id) { if (after[id] != null) info.rankChanges.push({ id: id, delta: start[id] - after[id], from: start[id], to: after[id] }); });
   var prevDoc = pairingsDocs.find(function (x) { return x.round === roundNumber - 1 && x.start && Object.keys(x.start).length; });
@@ -84,7 +85,7 @@ function roundStatsView(info) {
   var res = [
     statLine("Results", plural(info.whiteWins, "White win") + ", " + plural(info.blackWins, "Black win") + ", " + plural(info.draws, "draw") + (info.noFaultForfeits ? ", " + plural(info.noFaultForfeits, "no-fault forfeit") : "") + (info.pendingResult ? ", " + info.pendingResult + " pending" : "")),
     statLine("Forfeits", String(info.forfeitedGames)),
-    statLine("Challenger (White) win rate", decided ? percentText(info.whiteWins, decided) : "n/a"),
+    statLine("Challenger win rate", decided ? percentText(info.challengerWins, decided) : "n/a"),
     info.jumps.length ? (function () {
       var top = Math.max.apply(null, info.jumps.map(function (u) { return u.gap; }));
       return statLine("Biggest Jump", info.jumps.filter(function (u) { return u.gap === top; }).map(function (u) { return h("div", { text: u.winner + " (#" + u.wr + ") beat " + u.loser + " (#" + u.lr + "), " + plural(u.gap, "rank") }); }));
@@ -138,8 +139,8 @@ function roundRecordsView(infos) {
   };
   maxBy("Most pairings", function (i) { return i.games.length; }, null, ["pairing"]);
   maxBy("Most players on the ladder", function (i) { return i.playerCount; }, null, ["player"]);
-  maxBy("Most White (challenger) wins", function (i) { return i.whiteWins; }, null, ["win"]);
-  maxBy("Most Black (challenged) wins", function (i) { return i.blackWins; }, null, ["win"]);
+  maxBy("Most White wins", function (i) { return i.whiteWins; }, null, ["win"]);
+  maxBy("Most Black wins", function (i) { return i.blackWins; }, null, ["win"]);
   maxBy("Most draws", function (i) { return i.draws; }, null, ["draw"]);
   maxBy("Most jumps", function (i) { return i.jumps.length; }, null, ["jump"]);
   maxBy("Most players issuing challenges", function (i) { return i.challengers ? i.challengers.length : null; }, recordedHere, ["player"]);
@@ -392,8 +393,8 @@ function recordsView() {
           h("span", { class: "num" + (s.bestStreak > 0 && s.bestStreak === bestStreakOverall ? " top" : ""), text: String(s.bestStreak) }))),
         h("div", { class: "stat-body" },
           h("div", {}, h("b", { text: "Games: " }), String(s.decided)),
-          h("div", {}, h("b", { text: "As challenger (White): " }), recordText(s.asWhite) + ", win rate " + rate(s.asWhite)),
-          h("div", {}, h("b", { text: "As challenged (Black): " }), recordText(s.asBlack) + ", win rate " + rate(s.asBlack)),
+          h("div", {}, h("b", { text: "As White: " }), recordText(s.asWhite) + ", win rate " + rate(s.asWhite)),
+          h("div", {}, h("b", { text: "As Black: " }), recordText(s.asBlack) + ", win rate " + rate(s.asBlack)),
           s.bestStreak ? h("div", {}, h("b", { text: "Longest win streak: " }), plural(s.bestStreak, "game") + " (" + s.bestStreakRuns.map(function (r) { return (r.length === 1 ? "round " : "rounds ") + roundRangesText(r); }).join(" and ") + ")") : null,
           opp(s.mostPlayed, "Most played"), opp(s.mostBeaten, "Most beaten")));
     })));

@@ -107,10 +107,10 @@ function rankChart(points) {
     c.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank));
     svg.appendChild(c);
     if (q.rank <= 3 && q.round >= 2) {
-      var kind = q.rank === 1 ? "crown" : "cup", fill = q.rank === 1 ? "#e0a800" : q.rank === 2 ? "#b4bcc6" : "#b87333";
+      var kind = q.rank === 1 ? "crown" : "cup", fill = q.rank === 1 ? "var(--medal-gold)" : q.rank === 2 ? "var(--medal-silver)" : "var(--medal-bronze)";
       var g = mkn("g", { transform: "translate(" + (X(q.round) - 12 * ms) + "," + (Y(q.rank) - 8 - 24 * ms) + ") scale(" + ms + ")", class: "medal", "aria-hidden": "true" });
       var paths = kind === "crown" ? ["M2 19h20l1.5-11-5.5 4.5L12 4 6.5 12.5.5 8z"] : ["M7 3h10v6a5 5 0 0 1-10 0z", "M7 5H3v2a4 4 0 0 0 4 4M17 5h4v2a4 4 0 0 1-4 4", "M10.5 14h3v4H17v2.5H7V18h3.5z"];
-      paths.forEach(function (d, k) { g.appendChild(mkn("path", { d: d, fill: (kind === "cup" && k === 1) ? "none" : fill, stroke: kind === "cup" && k === 1 ? fill : "#5c4a1c", "stroke-width": kind === "cup" && k === 1 ? 2 : 1, "stroke-linejoin": "round" })); });
+      paths.forEach(function (d, k) { g.appendChild(mkn("path", { d: d, style: "fill:" + ((kind === "cup" && k === 1) ? "none" : fill) + ";stroke:" + (kind === "cup" && k === 1 ? fill : "var(--medal-edge)"), "stroke-width": kind === "cup" && k === 1 ? 2 : 1, "stroke-linejoin": "round" })); });
       g.appendChild(mkn("title", {}, "Round " + q.round + ": #" + q.rank + (q.rank === 1 ? " (gold crown)" : q.rank === 2 ? " (silver cup)" : " (bronze cup)")));
       svg.appendChild(g);
     }
@@ -165,15 +165,15 @@ function profileHeaderSection(p, i, onLadder, id) {
     canEdit ? h("div", { class: "row" }, h("button", { disabled: busy, onclick: saveProfile }, "Save")) : null);
 }
 
-/* The "Wins, Draws, Losses" tiles: total, as White (challenger) and as Black (challenged), each with its win rate. summary is from profileRecordSummary. */
+/* The "Wins, Draws, Losses" tiles: total, as White and as Black, each with its win rate. summary is from profileRecordSummary. */
 function profileWdlTiles(summary) {
   var wdl = function (r) { return r.w + "-" + r.d + "-" + r.l; };
   return h("div", { class: "subsec" },
     h("h3", { text: "Wins, Draws, Losses" }),
     h("div", { class: "tiles three" },
       statTile("Total", wdl(summary.total), "Win rate " + percentText(summary.total.w, summary.decided)),
-      statTile("As white (challenger)", wdl(summary.asWhite), "Win rate " + percentText(summary.asWhite.w, summary.asWhite.w + summary.asWhite.d + summary.asWhite.l)),
-      statTile("As black (challenged)", wdl(summary.asBlack), "Win rate " + percentText(summary.asBlack.w, summary.asBlack.w + summary.asBlack.d + summary.asBlack.l))));
+      statTile("As White", wdl(summary.asWhite), "Win rate " + percentText(summary.asWhite.w, summary.asWhite.w + summary.asWhite.d + summary.asWhite.l)),
+      statTile("As Black", wdl(summary.asBlack), "Win rate " + percentText(summary.asBlack.w, summary.asBlack.w + summary.asBlack.d + summary.asBlack.l))));
 }
 
 /* The Record box: when they joined, rounds played, current win streak, wins/draws/losses overall and by colour, longest win streak, most played and most beaten. */
