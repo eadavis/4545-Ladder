@@ -293,6 +293,24 @@ function challengeControl(me, myIndex, p, d) {
 
 /* One row of the ladder: rank and rank change, name and chips, and (when in reach) the challenge control.
    me is the playing-as player (or null) and myIndex their 0-based place. */
+/* The "Challenged:" line under a player on the Issue Challenges ladder: everyone they have challenged this round, in the order they ranked them, or null when they have not challenged anyone.
+   Anyone can see it. The whole line is in the muted text colour, and the playing-as player's own name is ringed. */
+function challengedLine(p, d) {
+  var names = choicesOf(p.id, d).map(function (c) {
+    var t = players().find(function (z) { return z.id === c.targetId; });
+    return t ? t : null;
+  }).filter(Boolean);
+  if (!names.length) return null;
+  var kids = ["Challenged: "];
+  names.forEach(function (t, k) {
+    if (k) kids.push(", ");
+    var link = profileLink(t.id, t.name);
+    if (t.id === playingAsId) link.classList.add("challenged-you");
+    kids.push(h("span", { class: "num", text: (k + 1) + ". " }), link);
+  });
+  return h("div", { class: "ladder-challenged small muted" }, kids);
+}
+
 function ladderRow(p, i, me, myIndex, d) {
   var inMyReach = !!me && i < myIndex && (myIndex - i <= challengeReach() || isNewPlayer(me.id));
   var isPlayingAs = !!me && p.id === me.id;
@@ -306,7 +324,7 @@ function ladderRow(p, i, me, myIndex, d) {
   var challengeOptions = inMyReach ? challengeControl(me, myIndex, p, d) : [];
   return h("li", { class: (inMyReach ? "reach " : "") + (isPlayingAs ? "me" : "") },
     h("div", { class: "ladder-rank num" }, "#" + (i + 1), rankChangeChip(p, i)),
-    h("div", { class: "ladder-name" }, profileLink(p.id, p.name + PLATFORM.ratingTag(p)), chips.length ? h("div", { class: "chips" }, chips) : null),
+    h("div", { class: "ladder-name" }, profileLink(p.id, p.name + PLATFORM.ratingTag(p)), chips.length ? h("div", { class: "chips" }, chips) : null, challengedLine(p, d)),
     h("div", { class: "ladder-buttons" }, challengeOptions));
 }
 

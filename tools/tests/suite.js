@@ -440,6 +440,12 @@ ok('Moderator Tools: the subtabs are their own block; Current Round is three blo
  const rowTxt=(pid,me)=>E(`(function(){playingAsId=${JSON.stringify(me)};var ps=players();var mi=indexOf(playingAsId);var m=mi>=0?ps[mi]:null;var i=indexOf("${pid}");var li=ladderRow(ps[i],i,m,mi,challengeState());return {cls:li.className,txt:li.textContent,sel:!!li.querySelector("select")};})()`);
  let rw=await rowTxt('p3','p5'); ok('ladderRow: player in reach gets a choice menu', rw.sel && /reach/.test(rw.cls));
  rw=await rowTxt('p1','p5'); ok('ladderRow: player out of reach has no menu', !rw.sel && !/reach/.test(rw.cls));
+ await E(`challenges=[{id:"x1",challengerId:"p5",targetId:"p3",at:1,preference:2},{id:"x2",challengerId:"p5",targetId:"p4",at:2,preference:1},{id:"x3",challengerId:"p5",targetId:"gone",at:3,preference:3}]; byesAndRevocations=[]`);
+ const chl=await E(`(function(){var d=challengeState(),ps=players(),f=function(id){var e=challengedLine(ps[indexOf(id)],d);return e?e.textContent:null;};var t3=ps[indexOf("p3")].name,t4=ps[indexOf("p4")].name;return {p5:f("p5"),none:f("p1"),want:"Challenged: 1. "+t4+", 2. "+t3,row:ladderRow(ps[indexOf("p5")],indexOf("p5"),null,-1,d).textContent.indexOf("Challenged:")>=0,rowNone:ladderRow(ps[0],0,null,-1,d).textContent.indexOf("Challenged:")<0};})()`);
+ eq('challengedLine lists each challenge in the order the player ranked them (unknown players left out)', chl.p5, chl.want); ok('challengedLine is empty for a player with no challenges', chl.none===null);
+ const you=await E(`(function(){playingAsId="p3";var d=challengeState(),ps=players(),e=challengedLine(ps[indexOf("p5")],d);var a=[].slice.call(e.querySelectorAll("a"));return {ringed:a.filter(function(x){return x.classList.contains("challenged-you");}).map(function(x){return x.textContent;}),total:a.length,muted:e.classList.contains("muted")};})()`);
+ eq('challengedLine rings only the playing-as player\'s own name', you.ringed, [await E(`players()[indexOf("p3")].name`)]); ok('challengedLine is all in the muted colour', you.muted && you.total===2);
+ ok('ladderRow shows the Challenged line only for players who have challenged', chl.row && chl.rowNone);
  rw=await rowTxt('p5','p5'); ok('ladderRow: your own row is marked You', /me/.test(rw.cls) && /You/.test(rw.txt));
  await E(`challenges=[]; byesAndRevocations=[{id:"m1",type:"bye",playerId:"p5",round:round(),at:1}]`);
  rw=await rowTxt('p3','p5'); ok('ladderRow: a bye shows the reason, not a menu', !rw.sel && /requested a bye/.test(rw.txt));

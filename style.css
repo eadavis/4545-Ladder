@@ -157,6 +157,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .ladder .ladder-rank { font-family: var(--font-display); font-weight: 700; font-size: 22px; color: var(--muted); }
 .ladder .ladder-name { min-width: 0; overflow-wrap: anywhere; }
 .ladder .ladder-name .chips { margin-top: 3px; }
+.ladder .ladder-challenged { margin-top: 3px; }
+.ladder .ladder-challenged a { color: inherit; }
+.ladder .ladder-challenged a.challenged-you { padding: 0 6px; margin: 0 -2px; border-radius: 999px; box-shadow: 0 0 0 1.5px var(--accent); font-weight: 600; }
 .ladder .ladder-buttons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
 .rules-list { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .ladder .ladder-reason { font-size: 14px; color: var(--muted); }
